@@ -6,7 +6,9 @@ companies:
     inn: "2540000000"            # TODO: реальный ИНН
     ogrn: "1022500000000"        # TODO: реальный ОГРН
     departments: [fstec]
-    license_types: [rostrans.auto, rkn.comm]
+    license_types: [rostrans.prr_port, rkn.comm]
+    registry_refs:               # ТЗ 0.3: rdId записи реестра из QR имеющейся выписки (§5.6)
+      - {license_type: rostrans.prr_port, rd_id: "1100000000"}   # TODO: реальный rdId
     enabled: true
     tags: [group]
 
@@ -14,4 +16,6 @@ companies:
     name: 'ПАО «Пример-Транспорт»'
     inn: "2540000001"            # TODO: реальный ИНН
     license_types: [rostrans.auto]
+    registry_refs:
+      - {license_type: rostrans.auto, rd_id: "1100000001"}       # TODO: реальный rdId
     enabled: true

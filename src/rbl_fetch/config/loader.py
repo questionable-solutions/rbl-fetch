@@ -207,10 +207,13 @@ def _resolve_paths(data: dict[str, Any], base: Path) -> None:
     if isinstance(license_types, dict):
         for department in license_types.values():
             registry = department.get("registry") if isinstance(department, dict) else None
-            if isinstance(registry, dict) and registry.get("path") is not None:
-                value = Path(str(registry["path"])).expanduser()
-                if not value.is_absolute():
-                    registry["path"] = base / value
+            if not isinstance(registry, dict):
+                continue
+            for holder in (registry, registry.get("extract")):
+                if isinstance(holder, dict) and holder.get("path") is not None:
+                    value = Path(str(holder["path"])).expanduser()
+                    if not value.is_absolute():
+                        holder["path"] = base / value
 
 
 def _canonical(config: Config) -> dict[str, Any]:
@@ -220,6 +223,9 @@ def _canonical(config: Config) -> dict[str, Any]:
         item = company.model_dump(mode="json")
         item["departments"] = []
         item["license_types"] = sorted(set(company_type_refs(company, config.license_types)))
+        item["registry_refs"] = sorted(
+            item["registry_refs"], key=lambda ref: (ref["license_type"], ref["rd_id"])
+        )
         companies.append(item)
     payload["companies"] = sorted(companies, key=lambda item: item["id"])
     for department in payload["license_types"].values():
@@ -336,7 +342,15 @@ def apply_filters(
         if not refs:
             continue
         filtered_companies.append(
-            company.model_copy(update={"departments": [], "license_types": refs})
+            company.model_copy(
+                update={
+                    "departments": [],
+                    "license_types": refs,
+                    "registry_refs": [
+                        ref for ref in company.registry_refs if ref.license_type in allowed_types
+                    ],
+                }
+            )
         )
     return config.model_copy(
         update={"companies": filtered_companies, "license_types": types_payload}

@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 SLUG = r"^[a-z0-9][a-z0-9_-]{1,31}$"
 DEPT_ID = r"^[a-z][a-z0-9_]{1,23}$"
@@ -27,11 +27,32 @@ AdapterName = Literal[
     "fsb_doc_files",
     "roszdrav_xml",
     "rostrans_file",
+    "rostrans_lookup",
 ]
+
+# Adapters that implement ``extract()`` (spec.md §4.3.5, Приложение C): only these may be
+# combined with ``registry.extract.form: card``; everything else has to fall back to a file.
+EXTRACT_ADAPTERS = frozenset({"rostrans_lookup"})
+
 
 
 class Section(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+def _check_layout(text: str, *, field: str, forbid: tuple[str, ...] = ()) -> None:
+    """A storage layout is a relative path with known placeholders (spec.md §4.5)."""
+    if text.startswith("/") or ".." in text.split("/"):
+        raise ValueError(f"{field} must be relative and free of '..'")
+    names = set(PLACEHOLDERS.findall(text))
+    unknown = names - KNOWN_PLACEHOLDERS
+    if unknown:
+        raise ValueError(f"unknown {field} placeholders: {sorted(unknown)}")
+    forbidden = names & set(forbid)
+    if forbidden:
+        raise ValueError(f"{field} must not contain {sorted(forbidden)}")
+    if "company_id" not in names:
+        raise ValueError(f"{field} must contain {{company_id}}")
 
 
 class RateLimit(Section):
@@ -80,30 +101,31 @@ class EgrulCfg(Section):
 
 
 class StorageCfg(Section):
+    """Where artefacts live: one EGRUL extract per company, registry extracts per type (§7.1)."""
+
     kind: Literal["filesystem"] = "filesystem"
+    egrul_layout: str = "{company_id}"
     layout: str = "{company_id}/{department}/{license_type}/{year}"
     keep: Literal["current", "all"] = "current"
     write_manifest: bool = True
 
     @model_validator(mode="after")
     def _check_layout(self) -> StorageCfg:
-        if self.layout.startswith("/") or ".." in self.layout.split("/"):
-            raise ValueError("layout must be relative and free of '..'")
+        _check_layout(
+            self.egrul_layout, field="egrul_layout", forbid=("department", "license_type")
+        )
+        _check_layout(self.layout, field="layout")
         names = set(PLACEHOLDERS.findall(self.layout))
-        unknown = names - KNOWN_PLACEHOLDERS
-        if unknown:
-            raise ValueError(f"unknown layout placeholders: {sorted(unknown)}")
         if "license_type" in names and "department" not in names:
             raise ValueError("layout with {license_type} requires {department}")
-        if "company_id" not in names:
-            raise ValueError("layout must contain {company_id}")
         return self
+
 
 
 class EventsCfg(Section):
     path: Path
     format: Literal["json"] = "json"
-    schema_version: Literal[2] = 2
+    schema_version: Literal[3] = 3
     emit_to_stdout: bool = True
     include_unchanged: bool = False
 
@@ -121,6 +143,22 @@ class ReconcileCfg(Section):
     emit: Literal["stdout", "file", "both"] = "both"
 
 
+class ExtractCfg(Section):
+    """Registry extract settings of a department (spec.md §4.3.5, §7.6)."""
+
+    enabled: bool = False
+    form: Literal["auto", "card", "pdf"] = "auto"
+    path: Path | None = None
+    refresh_h: int = Field(default=24, ge=1, le=168)
+    max_age_h: int = Field(default=72, ge=1, le=8760)
+
+    @model_validator(mode="after")
+    def _check_form(self) -> ExtractCfg:
+        if self.enabled and self.form == "pdf" and self.path is None:
+            raise ValueError("registry.extract.path is required for form: pdf")
+        return self
+
+
 class RegistryCfg(Section):
     adapter: AdapterName = "none"
     dataset_id: str | None = None
@@ -135,6 +173,7 @@ class RegistryCfg(Section):
     refresh_h: int = Field(default=24, ge=1, le=168)
     max_age_h: int = Field(default=48, ge=1, le=8760)
     max_bytes: int | None = Field(default=None, ge=1_000_000)
+    extract: ExtractCfg = ExtractCfg()
 
     @model_validator(mode="after")
     def _check_required_inputs(self) -> RegistryCfg:
@@ -150,6 +189,16 @@ class RegistryCfg(Section):
             and self.adapter != "fstec_snapshot"
         ):
             raise ValueError(f"registry.url is required for {self.adapter}")
+        if (
+            self.extract.enabled
+            and self.adapter not in EXTRACT_ADAPTERS
+            and self.extract.form != "pdf"
+        ):
+            raise ValueError(
+                f"config_extract_unsupported: adapter {self.adapter!r} has no extract(); "
+                "registry.extract.form must be 'pdf' (a file dropped by a human) — "
+                f"card-capable adapters: {sorted(EXTRACT_ADAPTERS)}"
+            )
         return self
 
 
@@ -188,6 +237,21 @@ class Department(Section):
         return self
 
 
+class RegistryRef(Section):
+    """A pointer from a licence type to a registry record (spec.md §4.3.3, §5.6)."""
+
+    license_type: str
+    rd_id: str
+
+    @field_validator("rd_id", mode="before")
+    @classmethod
+    def _stringify(cls, value: object) -> str:
+        text = str(value).strip()
+        if not text:
+            raise ValueError("registry_refs[].rd_id must not be empty")
+        return text
+
+
 class Company(Section):
     id: str = Field(pattern=SLUG)
     name: str = Field(min_length=2)
@@ -195,6 +259,7 @@ class Company(Section):
     ogrn: str | None = None
     departments: list[str] = Field(default_factory=list)
     license_types: list[str] = Field(default_factory=list)
+    registry_refs: list[RegistryRef] = Field(default_factory=list)
     enabled: bool = True
     tags: list[str] = Field(default_factory=list)
 
@@ -207,6 +272,17 @@ class Company(Section):
         if not self.departments and not self.license_types:
             raise ValueError("company needs departments or license_types")
         return self
+
+    def rd_ids(self, license_type: str) -> list[str]:
+        return [ref.rd_id for ref in self.registry_refs if ref.license_type == license_type]
+
+
+def _all_refs(departments: Mapping[str, Department]) -> set[str]:
+    return {
+        f"{department_id}.{type_id}"
+        for department_id, department in departments.items()
+        for type_id in department.types
+    }
 
 
 class Config(Section):
@@ -247,6 +323,27 @@ class Config(Section):
             refs = company_type_refs(company, self.license_types)
             if len(refs) != len(set(refs)):
                 raise ValueError(f"{company.id}: duplicate licence types after expansion")
+            seen_rd: set[str] = set()
+            for registry_ref in company.registry_refs:
+                if "." not in registry_ref.license_type:
+                    raise ValueError(
+                        f"config_unknown_reference: {company.id}: registry_refs.license_type "
+                        f"must be 'department.type', got {registry_ref.license_type!r}"
+                    )
+                department_id, type_id = registry_ref.license_type.split(".", 1)
+                department = self.license_types.get(department_id)
+                if department is None or type_id not in department.types:
+                    raise ValueError(
+                        f"config_unknown_reference: {company.id}: unknown licence type "
+                        f"{registry_ref.license_type!r} in registry_refs; "
+                        f"known: {sorted(_all_refs(self.license_types))}"
+                    )
+                if registry_ref.rd_id in seen_rd:
+                    raise ValueError(
+                        f"config_duplicate_registry_ref: {company.id}: rd_id "
+                        f"{registry_ref.rd_id!r} is used more than once"
+                    )
+                seen_rd.add(registry_ref.rd_id)
         return self
 
 
@@ -264,6 +361,12 @@ class QualifiedType(Section):
     activity_any: tuple[str, ...]
     activity_none: tuple[str, ...]
     lag_grace_days: int
+    registry_adapter: AdapterName = "none"
+    extract_enabled: bool = False
+    extract_form: Literal["auto", "card", "pdf"] = "auto"
+    extract_path: Path | None = None
+    extract_refresh_h: int = 24
+    extract_max_age_h: int = 72
 
 
 def company_type_refs(company: Company, departments: Mapping[str, Department]) -> list[str]:
@@ -283,6 +386,7 @@ def resolve_types(config: Config, company: Company) -> list[QualifiedType]:
         authority = (
             licence.authority_any if licence.authority_any is not None else department.authority_any
         )
+        registry = department.registry
         resolved.append(
             QualifiedType(
                 department=department_id,
@@ -296,6 +400,12 @@ def resolve_types(config: Config, company: Company) -> list[QualifiedType]:
                 activity_any=tuple(licence.activity_any),
                 activity_none=tuple(licence.activity_none),
                 lag_grace_days=department.lag_grace_days or config.reconcile.lag_grace_days,
+                registry_adapter=registry.adapter,
+                extract_enabled=registry.extract.enabled,
+                extract_form=registry.extract.form,
+                extract_path=registry.extract.path,
+                extract_refresh_h=registry.extract.refresh_h,
+                extract_max_age_h=registry.extract.max_age_h,
             )
         )
     return sorted(resolved, key=lambda item: item.license_type)

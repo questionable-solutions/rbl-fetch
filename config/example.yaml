@@ -37,7 +37,9 @@ egrul:
 
 storage:
   kind: filesystem               # v1: только filesystem
-  # {department} и {license_type} — двухуровневое дерево; {license_type} требует {department}
+  # Выписка ЕГРЮЛ — одна на организацию, в корне каталога компании (spec.md §7.1)
+  egrul_layout: "{company_id}"
+  # Артефакты выписок реестров по типам (spec.md §7.6); {license_type} требует {department}
   layout: "{company_id}/{department}/{license_type}/{year}"
   keep: current                  # одна актуальная выписка + archive/; all — каждая (spec.md §7.1)
   write_manifest: true
@@ -45,7 +47,7 @@ storage:
 events:
   path: /data/_events
   format: json                   # один документ на прогон
-  schema_version: 2
+  schema_version: 3
   emit_to_stdout: true
   include_unchanged: false       # в событие fetch только изменения и ошибки
 
@@ -70,7 +72,9 @@ companies:
     inn: "2540000000"            # TODO: реальный ИНН
     ogrn: "1022500000000"        # TODO: реальный ОГРН
     departments: [fstec]
-    license_types: [rostrans.auto, rkn.comm]
+    license_types: [rostrans.prr_port, rkn.comm]
+    registry_refs:               # ТЗ 0.3: rdId записи реестра из QR имеющейся выписки (§5.6)
+      - {license_type: rostrans.prr_port, rd_id: "1100000000"}   # TODO: реальный rdId
     enabled: true
     tags: [group]
 
@@ -78,6 +82,8 @@ companies:
     name: 'ПАО «Пример-Транспорт»'
     inn: "2540000001"            # TODO: реальный ИНН
     license_types: [rostrans.auto]
+    registry_refs:
+      - {license_type: rostrans.auto, rd_id: "1100000001"}       # TODO: реальный rdId
     enabled: true
 
 # Ведомства и их типы лицензий (spec.md §4.3.4).
@@ -120,37 +126,33 @@ license_types:
         activity_any: ["оказание услуг связи", "услуг связи"]
         required: false
 
-  # ТЗ 0.3 (M10): вместо file_csv планируется rostrans_lookup + выписки по типам. Целевой блок:
-  #   registry:
-  #     adapter: rostrans_lookup
-  #     extract: {enabled: true, form: auto, refresh_h: 24, max_age_h: 72}
-  #   в companies[].registry_refs: [{license_type: rostrans.prr_port, rd_id: "1100000000"}]
-  # Код 0.2 этих ключей не знает — блок закомментирован до реализации (spec.md §5.6, §7.6, §8.3).
+  # ТЗ 0.3 (M10): выписка из реестра лицензий по каждому типу — карточка записи по rdId
+  # (Приложение E). Для сверки этот адаптер пока not_checked; выгрузка ведомства обновляется
+  # раз в год, поэтому сверка по ней вынесена в file_csv (spec.md §4.3.6).
   rostrans:
-    title: "Ространснадзор" 
+    title: "Ространснадзор"
     authority_any: ["Ространснадзор", "транспортному надзору"]
     url: "https://rostransnadzor.gov.ru/"
     registry:
-      adapter: file_csv          # выгрузка ведомства не бывает чаще раза в год — кладём файлом
+      adapter: rostrans_lookup
       dataset_id: "rostrans-lic"
-      path: /config/registries/rostrans.csv
-      format: csv
-      encoding: utf-8
-      delimiter: ","
-      activity_separator: ";"
-      refresh_h: 168
-      max_age_h: 8760            # год: источник обновляется редко, stale ожидаем
-      mapping:
-        inn: "ИНН"
-        ogrn: "ОГРН"
-        number: "Регистрационный номер лицензии"
-        issued_at: "Дата выдачи"
-        valid_to: "Дата окончания"
-        activity: "Виды работ"
-        status: "Статус"
-        authority: "Лицензирующий орган"
+      extract:
+        enabled: true
+        form: auto                 # card, при недоступности — pdf из path (spec.md §8.3)
+        path: /config/extracts/rostrans   # fallback: PDF выписки, положенный человеком
+        refresh_h: 24
+        max_age_h: 72
     types:
+      prr_port:
+        title: "ПРР применительно к опасным грузам на ВВТ и в морских портах"
+        activity_any: ["погрузочно-разгрузочная деятельность"]
+        required: false
       auto:
         title: "Перевозки пассажиров автобусами"
         activity_any: ["перевозкам пассажиров", "перевозки пассажиров"]
         required: false
+    # Альтернатива для сверки по выгрузке ведомства (spec.md §4.3.6) — mapping, как у file_csv:
+    #   adapter: file_csv
+    #   path: /config/registries/rostrans.csv
+    #   mapping: {inn: "ИНН", number: "Регистрационный номер лицензии",
+    #             activity: "Виды работ", status: "Статус"}

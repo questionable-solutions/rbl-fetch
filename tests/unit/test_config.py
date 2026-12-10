@@ -126,3 +126,72 @@ def test_layout_without_department_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(ConfigError) as excinfo:
         load_config(config)
     assert "layout" in str(excinfo.value)
+
+
+def test_egrul_layout_is_one_per_company(tmp_path: Path) -> None:
+    loaded = load_config(CONFIG_DIR / "example.yaml")
+    assert loaded.config.storage.egrul_layout == "{company_id}"
+
+    broken = MINIMAL.replace(
+        "events:", 'storage:\n  egrul_layout: "{company_id}/{license_type}"\nevents:'
+    )
+    with pytest.raises(ConfigError) as excinfo:
+        load_config(_write(tmp_path / "bad.yaml", broken))
+    assert "egrul_layout" in str(excinfo.value)
+
+
+def test_registry_refs_are_validated(tmp_path: Path) -> None:
+    loaded = load_config(CONFIG_DIR / "example.yaml")
+    refs = loaded.config.companies[0].registry_refs
+    assert [(ref.license_type, ref.rd_id) for ref in refs] == [
+        ("rostrans.prr_port", "1100000000")
+    ]
+
+    unknown = MINIMAL.replace(
+        'license_types: [fstec.tzki]',
+        'license_types: [fstec.tzki]\n    registry_refs: [{license_type: fstec.nope, rd_id: "1"}]',
+    )
+    with pytest.raises(ConfigError) as excinfo:
+        load_config(_write(tmp_path / "unknown.yaml", unknown))
+    assert "config_unknown_reference" in str(excinfo.value)
+
+    duplicate = MINIMAL.replace(
+        'license_types: [fstec.tzki]',
+        "license_types: [fstec.tzki]\n"
+        "    registry_refs:\n"
+        '      - {license_type: fstec.tzki, rd_id: "1"}\n'
+        '      - {license_type: fstec.tzki, rd_id: "1"}',
+    )
+    with pytest.raises(ConfigError) as excinfo:
+        load_config(_write(tmp_path / "duplicate.yaml", duplicate))
+    assert "config_duplicate_registry_ref" in str(excinfo.value)
+
+
+def test_extract_requires_a_card_capable_adapter(tmp_path: Path) -> None:
+    broken = MINIMAL.replace(
+        "events:",
+        "storage: {}\nevents:",
+    ).replace(
+        '    authority_any: ["ФСТЭК"]\n',
+        '    authority_any: ["ФСТЭК"]\n'
+        "    registry:\n"
+        "      adapter: file_csv\n"
+        '      path: /tmp/reg.csv\n'
+        '      mapping: {inn: "ИНН", number: "Номер", activity: "Виды работ"}\n'
+        "      extract: {enabled: true, form: card}\n",
+    )
+    with pytest.raises(ConfigError) as excinfo:
+        load_config(_write(tmp_path / "card.yaml", broken))
+    assert "config_extract_unsupported" in str(excinfo.value)
+
+    no_path = broken.replace("form: card", "form: pdf")
+    with pytest.raises(ConfigError) as excinfo:
+        load_config(_write(tmp_path / "no_path.yaml", no_path))
+    assert "registry.extract.path" in str(excinfo.value)
+
+    with_path = no_path.replace(
+        "      extract: {enabled: true, form: pdf}",
+        "      extract: {enabled: true, form: pdf, path: /tmp/extracts}",
+    )
+    loaded = load_config(_write(tmp_path / "ok.yaml", with_path))
+    assert loaded.config.license_types["fstec"].registry.extract.form == "pdf"

@@ -1,6 +1,8 @@
 storage:
   kind: filesystem               # v1: только filesystem
-  # {department} и {license_type} — двухуровневое дерево; {license_type} требует {department}
+  # Выписка ЕГРЮЛ — одна на организацию, в корне каталога компании (spec.md §7.1)
+  egrul_layout: "{company_id}"
+  # Артефакты выписок реестров по типам (spec.md §7.6); {license_type} требует {department}
   layout: "{company_id}/{department}/{license_type}/{year}"
   keep: current                  # одна актуальная выписка + archive/; all — каждая (spec.md §7.1)
   write_manifest: true
