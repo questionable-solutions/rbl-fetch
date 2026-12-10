@@ -232,6 +232,18 @@ def test_registry_pointer_recovery(tmp_path: Path) -> None:
     assert recovered.document_form == "card"
 
 
+def test_registry_recovery_ignores_legacy_egrul_copies(tmp_path: Path) -> None:
+    storage = make_storage(tmp_path)
+    directory = registry_dir(storage)
+    directory.mkdir(parents=True)
+    (directory / "2540000000_EGRUL_2026-12-09_ЮЭ9965-26-274449277.pdf").write_bytes(b"%PDF")
+    (directory / "current.json").write_text(
+        '{"schema_version": 1, "extract": {"path": "x"}}', encoding="utf-8"
+    )
+
+    assert storage.registry_current(directory) is None
+
+
 def test_retention_prunes_archive_but_never_the_current_extract(tmp_path: Path) -> None:
     storage = make_storage(tmp_path)
     store_egrul(storage, b"%PDF-1.7 one", changed=True, name="old.pdf")

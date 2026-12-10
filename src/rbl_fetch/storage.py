@@ -255,7 +255,11 @@ class Storage:
         candidates = [
             item
             for item in directory.iterdir()
-            if item.is_file() and item.name.endswith(CARD_SUFFIXES)
+            # 0.2 kept EGRUL copies in type directories; they are not registry artefacts
+            # (§7.1) and must not be adopted as one.
+            if item.is_file()
+            and item.name.endswith(CARD_SUFFIXES)
+            and "_EGRUL_" not in item.name
         ]
         if not candidates:
             return None
