@@ -1,6 +1,6 @@
 [project]
 name = "rbl-fetch"
-version = "0.2.0"
+version = "0.3.0"
 description = "Russian Business Licence Fetch — официальные выписки ЕГРЮЛ с УКЭП и события об изменении лицензий"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"

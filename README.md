@@ -11,10 +11,10 @@
 о расхождениях. Обе команды запускаются как одноразовые контейнеры из Airflow — один образ,
 разные команды.
 
-> **Статус: 0.2 реализована.** Конфиг в двух раскладках, клиент ЕГРЮЛ, разбор выписки, состояние
-> и diff, событие `fetch`, сверка `reconcile` с адаптерами `file_csv` и `fstec_snapshot`, контейнер;
-> 40 тестов, ruff и mypy зелёные. ТЗ 0.3 (выписки реестров по типам, выписка ЕГРЮЛ одна на
-> организацию) описано в [`spec.md`](spec.md), реализация — этап M10.
+> **Статус: 0.3 реализована (этап M10).** Конфиг в двух раскладках, клиент ЕГРЮЛ, разбор выписки,
+> состояние и diff, событие `fetch` схемы 3, сверка `reconcile` с адаптерами `file_csv` и
+> `fstec_snapshot`, выписки реестров по типам (`registry.extract`, карточка Ространснадзора
+> по `rdId`), контейнер; 67 тестов, ruff и mypy зелёные.
 >
 > В репозитории нет реальных ИНН, наименований компаний и выгрузок: все реквизиты — заглушки
 > (`0000000000`, «Пример-Порт»), конфиги с настоящими списками лежат в `config/local.yaml`
@@ -37,8 +37,9 @@
 | Делает | Не делает |
 | --- | --- |
 | Скачивает официальную выписку по ИНН | Не ищет «сканы лицензий» — их не существует |
+| Приносит выписку реестра по каждому типу: карточку записи по `rdId` или PDF | Не заказывает выписки ведомств с УКЭП |
 | Разбирает раздел лицензий и фильтрует по типам | Не обходит капчу и не ротирует IP |
-| Сверяет ожидаемые лицензии с ведомственными реестрами | Не получает выписки ведомств с УКЭП |
+| Сверяет ожидаемые лицензии с ведомственными реестрами | Не выдумывает статус: в выписке ЕГРЮЛ его нет |
 | Хранит актуальную выписку и архив прежних версий атомарно | Не загружает файлы в Битрикс24 (v1) |
 | Эмитит JSON-событие об изменениях и о расхождениях | Не содержит планировщика и БД |
 | Работает как контейнер в Airflow, одна команда на шаг | Не правит данные: расхождение — факт для человека |
@@ -50,14 +51,17 @@
 ```bash
 uv sync --frozen
 
-# валидация конфига (после M1; сейчас вернёт код 3)
+# валидация конфига в любой раскладке
 uv run rbl-fetch validate-config --config config/example.yaml
 uv run rbl-fetch validate-config --config config/split/
 
-# прогон (после M2–M4)
+# прогон: выписка ЕГРЮЛ + выписки реестров по типам
 uv run rbl-fetch fetch --config config/local.yaml --output ./out
 
-# сверка с реестрами (после M7)
+# только ЕГРЮЛ, без выписок реестров (быстрый повторный прогон)
+uv run rbl-fetch fetch --config config/local.yaml --output ./out --no-extracts
+
+# сверка с реестрами
 uv run rbl-fetch reconcile --config config/local.yaml --offline
 ```
 
@@ -65,17 +69,17 @@ uv run rbl-fetch reconcile --config config/local.yaml --offline
 
 ```bash
 make docker
-docker run --rm rbl-fetch:0.2.0 --version
+docker run --rm rbl-fetch:0.3.0 --version
 
 docker run --rm \
   -v "$PWD/config:/config:ro" \
   -v "$PWD/out:/data" \
-  rbl-fetch:0.2.0 fetch --config /config/ --output /data
+  rbl-fetch:0.3.0 fetch --config /config/ --output /data
 
 docker run --rm \
   -v "$PWD/config:/config:ro" \
   -v "$PWD/out:/data" \
-  rbl-fetch:0.2.0 reconcile --config /config/
+  rbl-fetch:0.3.0 reconcile --config /config/
 ```
 
 ## Конфигурация
@@ -113,8 +117,34 @@ license_types:
 перечислить типы точечно (`license_types: [fstec.tzki]`) или взять ведомство целиком
 (`departments: [fstec]`).
 
+Выписки реестров включаются на уровне ведомства (spec.md §4.3.5, §7.6):
+
+```yaml
+    registry:
+      adapter: rostrans_lookup        # единственный адаптер, умеющий карточку записи
+      extract:
+        enabled: true
+        form: auto                    # auto | card | pdf
+        path: /config/extracts/rostrans   # PDF, положенный человеком (fallback для auto)
+        refresh_h: 24                 # как часто перезапрашивать карточку
+        max_age_h: 72                 # старше — stale в событии, артефакт остаётся
+```
+
+Ключ доступа к карточке — `rdId` из QR имеющейся выписки, поэтому он задаётся в компании
+(`spec.md §4.3.3`):
+
+```yaml
+companies:
+  - id: company-a
+    inn: "0000000000"
+    license_types: [rostrans.prr_port]
+    registry_refs:
+      - {license_type: rostrans.prr_port, rd_id: "1100000000"}
+```
+
 Минимум для запуска: компании (id, наименование, ИНН, типы или ведомства), ведомства с типами,
-каталоги вывода и событий, темп запросов. Для сверки — блок `reconcile` и `registry` у ведомства.
+каталоги вывода и событий, темп запросов. Для сверки — блок `reconcile` и `registry` у ведомства;
+для выписок реестров — `registry.extract` и `registry_refs`.
 
 Правила: схема строгая (неизвестный ключ, дубликат ключа или раздела — ошибка), реквизиты
 в примере — заглушки, реальные ИНН/ОГРН в репозиторий не коммитить (`config/local.yaml`
@@ -124,9 +154,15 @@ license_types:
 
 ```text
 <output_dir>/
-  company-a/fstec/tzki/2026/2540000000_EGRUL_2026-12-09_ЮЭ9965-26-274449277.pdf   # актуальная
-  company-a/fstec/tzki/2026/current.json                                          # указатель на неё
-  company-a/fstec/tzki/2026/archive/2540000000_EGRUL_2026-12-08_....pdf           # вытесненная версия
+  company-a/                                                    # выписка ЕГРЮЛ, одна на организацию
+    2540000000_EGRUL_2026-12-09_ЮЭ9965-26-274449277.pdf         # актуальная
+    current.json                                                # указатель, kind: egrul
+    archive/2540000000_EGRUL_2026-12-08_....pdf                 # вытесненная версия
+    rostrans/prr_port/2026/                                     # выписка реестра по типу
+      2540000000_rostrans_prr_port_2026-12-09.card.json         # данные и статус
+      2540000000_rostrans_prr_port_2026-12-09.card.html         # страница карточки, провенанс
+      current.json                                              # указатель, kind: registry
+      archive/
   _state/company-a.json
   _events/fetch/2026/12/20261209T013000Z-7f3a1c.json
   _events/reconcile/2026/12/20261209T010000Z-2c9e44.json
@@ -135,11 +171,15 @@ license_types:
   _manifests/20261209T013000Z-7f3a1c.json
 ```
 
-Событие `fetch` (`schema_version: 2`) — один JSON на прогон: итоги, по каждой компании статус,
-путь и `sha256` выписки (`extract.stored`, `extract.previous`), список изменений лицензий с полным
-id типа, неразобранные записи с причиной. Пример — [`examples/event.example.json`](examples/event.example.json),
-состояние — [`examples/state.example.json`](examples/state.example.json), указатель актуальной
-выписки — [`examples/current.example.json`](examples/current.example.json).
+Событие `fetch` (`schema_version: 3`) — один JSON на прогон: итоги, по каждой компании статус,
+путь и `sha256` выписки ЕГРЮЛ (`extract.stored`, `extract.previous`), список изменений лицензий
+с полным id типа, неразобранные записи с причиной и `registry_extracts[]` — по элементу на тип:
+`document_form`, `rd_id`, `erul`, `status`, `registry_version`, `change`
+(`appeared`/`changed`/`unchanged`/`unavailable`), путь, `sha256` и `stored` артефакта.
+Пример — [`examples/event.example.json`](examples/event.example.json), состояние —
+[`examples/state.example.json`](examples/state.example.json), указатель выписки ЕГРЮЛ —
+[`examples/current.example.json`](examples/current.example.json), указатель артефакта реестра —
+[`examples/registry-current.example.json`](examples/registry-current.example.json).
 
 Событие `reconcile` — тот же конверт с `mode: reconcile`: статус каждого реестра, `sha256` и дата
 публикации снапшота, по каждой паре (компания, тип) — вердикт (`match`, `egrul_lagging`,
@@ -150,28 +190,30 @@ id типа, неразобранные записи с причиной. При
 
 ## Хранение выписок
 
-`storage.keep: current` (по умолчанию) — в каталоге типа одна актуальная выписка:
+**Выписка ЕГРЮЛ — одна на организацию.** Она лежит в корне `<company_id>/`
+(`storage.egrul_layout`), `current.json` с `kind: egrul` указывает на актуальную. Копий по
+каталогам типов нет: тип владеет своим артефактом — выпиской реестра.
+
+`storage.keep: current` (по умолчанию):
 
 - если в отслеживаемых лицензиях компании ничего не изменилось, скачанный PDF не записывается
-  (`extract.stored: false`) — то, что уже лежит, актуально; это единственное, что экономит диск,
-  сам запрос к ЕГРЮЛ выполняется всегда;
-- при изменениях новый PDF становится актуальным во всех каталогах типов компании, а прежний
-  переезжает в `archive/` того же каталога; `current.json` переключается на новый;
+  (`extract.stored: false`) — то, что уже лежит, актуально; сам запрос к ЕГРЮЛ выполняется всегда;
+- при `appeared`/`changed`/`disappeared` новый PDF становится актуальным, прежний переезжает
+  в `<company_id>/archive/`, `current.json` переключается на новый (`extract.previous`);
 - побайтно тот же документ второй раз не пишется (сравнение `sha256`).
 
 `storage.keep: all` — сохраняется каждая выписка (нужен весь ряд выдач, например для аудита);
 архив не ведётся. `run.retention_days` чистит `archive/`, актуальную выписку не удаляет никогда.
 Детали и порядок атомарной перестановки — `spec.md` §7.1.
 
-### Планируется: ТЗ 0.3 (этап M10), в коде пока нет
-
-- Выписка ЕГРЮЛ — **одна на организацию**, в корне `<company_id>/`. Копии по каталогам типов
-  уходят: тип получает свой артефакт, а не чужой документ (`spec.md` §7.1).
-- По каждому типу лицензии (`registry.extract.enabled`) сервис тянет **выписку из реестра
-  лицензий** с статусом: карточку записи реестра (`card.json` + `card.html`) или PDF, если он
-  положен человеком; каталог типа, `current.json`, `archive/` (`spec.md` §5.6, §7.6).
-- Пилот — Ространснадзор (`rostrans_lookup`, по `rdId` из выписки). Схемы состояния и события
-  становятся 3. Пока реализовано поведение 0.2: один PDF в каталоге каждого типа, `schema_version: 2`.
+**Выписка реестра — одна на тип.** В каталоге типа (`storage.layout`) лежит `card.json`
+с реквизитами и статусом, `card.html` или `.pdf` (если документ пришёл файлом) и `current.json`
+с `kind: registry`. Повторно артефакт не пишется, если `sha256`, `registry_version` и `status`
+не изменились; `refresh_h` не даёт дёргать источник чаще, чем нужно. Старше `max_age_h` —
+`stale: true` в событии, но артефакт остаётся: это данные реестра, а не сбой прогона.
+`registry.extract.form: pdf` берёт файл по маске `<path>/<inn>_<department>_<license_type>*.pdf`
+и рядом всё равно пишет `card.json`; несколько совпадений — самый свежий по `mtime` и предупреждение
+`extract_multiple_files`. Детали — `spec.md` §7.6.
 
 ## Коды возврата
 
@@ -180,7 +222,7 @@ id типа, неразобранные записи с причиной. При
 | 0 | Успех, в том числе «изменений нет» и «расхождений нет» |
 | 2 | Ошибка конфига/аргументов, включая раскладку и ссылки на типы |
 | 3 | Заглушка каркаса |
-| 4 | Частичный успех (часть компаний или ведомств с ошибками) |
+| 4 | Частичный успех: часть компаний, выписок реестров или ведомств с ошибками |
 | 5 | Все компании с ошибками; при `--fail-on-mismatch` — расхождения |
 | 6 | Сверка выполнена, есть расхождения или неполнота — успех для DAG, ветка алерта |
 | 75 | Капча/временная блокировка — повторить позже |
@@ -201,7 +243,7 @@ from airflow.providers.docker.operators.docker import DockerOperator
 from docker.types import Mount
 
 COMMON = dict(
-    image="registry.example.local/data-office/rbl-fetch:0.2.0",
+    image="registry.example.local/data-office/rbl-fetch:0.3.0",
     docker_url="unix://var/run/docker.sock",
     network_mode="bridge",
     mounts=[
@@ -250,6 +292,14 @@ reconcile_licences >> fetch_egrul
 - **Свежесть реестров.** Ежедневные полные срезы есть у ФСТЭК, Роскомнадзора и Росгвардии.
   Росздравнадзор — неделя, ФСБ — месяц, Ространснадзор — год, МЧС — только точечный запрос.
   Устаревший снапшот даёт `stale` и предупреждение, но вердикты считаются.
+- **Ространснадзор: сверка не выполняется.** У ведомства нет выгрузки со статусом, а поиск не
+  отдаёт `rdId`, поэтому `rostrans_lookup` умеет только выписки: типы получают `not_checked`
+  и `warnings[].code = reconcile_not_supported` (код 6, не 4). Сверка по нему — через `file_csv`.
+- **`rdId` задаётся вручную.** Карточка открывается только по нему (`companies[].registry_refs`);
+  без ссылки тип получает `extract_unavailable` с причиной `rd_id_missing`, а не тихий пропуск.
+  `registry_refs` заполняются из QR имеющихся выписок (spec.md §16, вопрос 10).
+- **Карточка — не выписка с УКЭП.** Если ведомство не отдало PDF, артефактом становится карточка
+  записи реестра (`document_form: card`), и событие говорит это прямо; подменять одно другим нельзя.
 - **Нет ежедневного канала — ставим `file_csv`.** Если источник требует авторизации или капчи,
   адаптер не пишется: выгрузку кладёт человек или внешний робот.
 - **Старые номера.** В ЕГРЮЛ номер может быть в формате до 2021 года («02970», «13259 Н»);
@@ -278,10 +328,11 @@ make docker   # сборка образа
 Структура:
 
 ```text
-src/rbl_fetch/   пакет (cli.py — контракт команд и коды возврата)
-tests/unit/      unit-тесты; tests/fixtures/ — golden-данные, сеть запрещена
+src/rbl_fetch/   пакет (cli.py — контракт команд и коды возврата,
+                 registry_extract.py — выписки реестров в fetch, registries/ — адаптеры)
+tests/unit/      unit-тесты; tests/fixtures/ — golden-данные и стенд ЕГРЮЛ, сеть запрещена
 config/          example.yaml (single), split/ (split), local.yaml (локальный, в .gitignore)
-examples/        примеры события fetch, события reconcile, состояния и current.json
+examples/        примеры события fetch, события reconcile, состояния и указателей current.json
 spec.md          техническое задание
 Dockerfile       runtime-образ для Airflow DockerOperator
 ```

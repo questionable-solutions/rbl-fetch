@@ -1,7 +1,7 @@
 .PHONY: setup lock build test lint fmt check docker run-example run-reconcile clean
 
 IMAGE ?= rbl-fetch
-TAG ?= 0.2.0
+TAG ?= 0.3.0
 PYTEST ?= uv run pytest
 
 # Gates expected by the agent hypervisor: setup must work on a cold checkout and be idempotent.

@@ -6,7 +6,7 @@
 | Версия ТЗ | 0.3 (выписки из реестров лицензий по типам; выписка ЕГРЮЛ — одна на организацию) |
 | Дата | 2026-12-10 |
 | Владелец | Data Office |
-| Статус | v0.2 реализован (40 тестов, ruff/mypy зелёные); изменения 0.3 — этап M10, код пока соответствует схемам 2 |
+| Статус | v0.3 реализована (этап M10): схемы события и состояния 3, выписка ЕГРЮЛ одна на организацию, выписки реестров по типам |
 | Связанные документы | `README.md` (эксплуатация); источники проверены вручную 09–10.12.2026, ссылки и даты — в §5.5 и Приложении D |
 
 ### История версий
@@ -233,7 +233,7 @@ run: { ... }
 | `storage.write_manifest` | bool | нет | `true` | |
 | `events.path` | path | да | — | каталог событий |
 | `events.format` | enum | нет | `json` | v1 только `json` |
-| `events.schema_version` | int | нет | `3` | только `3` (v0.2 эмитит 2; переход — M10) |
+| `events.schema_version` | int | нет | `3` | только `3` |
 | `events.emit_to_stdout` | bool | нет | `true` | одна строка JSON |
 | `events.include_unchanged` | bool | нет | `false` | включать `unchanged` в событие `fetch` |
 
@@ -864,7 +864,7 @@ change,path,sha256,stored,previous,stale}`, `missing_required[]{license_type}`,
 
 ### 7.4. Событие `reconcile`
 
-Один JSON-документ на прогон; `schema_version: 2`, `mode: reconcile`;
+Один JSON-документ на прогон; `schema_version: 3`, `mode: reconcile`;
 пример — `examples/reconcile-event.example.json`.
 
 Обязательные поля верхнего уровня: `schema_version`, `run_id`, `tool`, `mode`, `started_at`,
@@ -1230,7 +1230,7 @@ from airflow.providers.docker.operators.docker import DockerOperator
 from docker.types import Mount
 
 COMMON = dict(
-    image="registry.example.local/data-office/rbl-fetch:0.2.0",
+    image="registry.example.local/data-office/rbl-fetch:0.3.0",
     docker_url="unix://var/run/docker.sock",
     network_mode="bridge",
     mounts=[
@@ -1328,7 +1328,7 @@ reconcile_licences >> fetch_egrul
 ## 14. Критерии приёмки
 
 1. `uv sync --frozen && uv run ruff check && uv run mypy && uv run pytest` — зелёные на чистом checkout.
-2. `docker build -t rbl-fetch:0.2.0 .` — успешно; `docker run --rm rbl-fetch:0.2.0 --version`
+2. `docker build -t rbl-fetch:0.3.0 .` — успешно; `docker run --rm rbl-fetch:0.3.0 --version`
    печатает версию.
 3. `rbl-fetch validate-config --config config/example.yaml` и `--config config/split/` → `ok`,
    код 0, одинаковый `config_sha256`, разные `config_files`; битый конфиг → код 2 с перечнем
@@ -1336,7 +1336,8 @@ reconcile_licences >> fetch_egrul
 4. `rbl-fetch fetch --config /config/ --output /data` на 2–3 реальных компаниях: PDF сохранены,
    имена по §7.1 (выписка ЕГРЮЛ — в корне компании), событие валидно по схеме
    (`schema_version: 3`), `sha256` совпадает с файлом, `config_files` содержит все файлы.
-   Критерии 1–15 до M10 проверяются на схеме 2 и прежней раскладке: это базовая линия 0.2.
+   Критерии 1–15 проверены на базовой линии 0.2 (схема 2); после M10 прогон даёт схему 3
+   и раскладку §7.1.
 5. Повторный прогон через день без изменений в ЕГРЮЛ → `no_changes`, новых файлов нет:
    `extract.stored: false`, актуальная выписка и `current.json` не тронуты.
 6. Тест с подменой ответа на `captchaRequired: true` → код 75, событие `captcha_required`,

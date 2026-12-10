@@ -1,0 +1,34 @@
+{
+  "schema_version": 2,
+  "kind": "registry",
+  "company_id": "company-a",
+  "department": "rostrans",
+  "license_type": "rostrans.prr_port",
+  "document_form": "card",
+  "rd_id": "1100000000",
+  "erul": "Л000-00000-00/00000000",
+  "number": "000000",
+  "status": "active",
+  "status_caption": "Действует",
+  "registry_version": "7.0",
+  "source": {
+    "dataset_id": "rostrans-lic",
+    "url": "https://rostransnadzor.gov.ru/deyatelnost/razresitelnye-dokumenty?rdId=1100000000",
+    "published_at": "2026-12-09T01:30:52+10:00",
+    "fetched_at": "2026-12-09T01:30:52+10:00",
+    "sha256": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
+    "bytes": 84120
+  },
+  "fetched_at": "2026-12-09T01:30:52+10:00",
+  "published_at": "2026-12-09T01:30:52+10:00",
+  "extract": {
+    "path": "company-a/rostrans/prr_port/2026/2540000000_rostrans_prr_port_2026-12-09.card.json",
+    "sha256": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
+    "bytes": 4096
+  },
+  "files": [
+    "2540000000_rostrans_prr_port_2026-12-09.card.json",
+    "2540000000_rostrans_prr_port_2026-12-09.card.html"
+  ],
+  "updated_at": "2026-12-09T01:30:52+10:00"
+}
