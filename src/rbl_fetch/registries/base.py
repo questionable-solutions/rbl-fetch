@@ -1,0 +1,81 @@
+"""Registry adapter contract (spec.md, Приложение C)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal, Protocol
+
+Status = Literal["active", "suspended", "terminated", "unknown"]
+
+
+class RegistryUnavailable(Exception):
+    """The source could not be obtained (network, missing file, offline without cache)."""
+
+
+class RegistrySchemaMismatch(Exception):
+    """The source does not match the adapter's expectations."""
+
+
+@dataclass(frozen=True)
+class RegistrySource:
+    dataset_id: str | None
+    url: str | None
+    published_at: str | None
+    fetched_at: str
+    sha256: str
+    bytes: int
+
+    def as_event(self) -> dict[str, object]:
+        return {
+            "dataset_id": self.dataset_id,
+            "url": self.url,
+            "published_at": self.published_at,
+            "fetched_at": self.fetched_at,
+            "sha256": self.sha256,
+            "bytes": self.bytes,
+        }
+
+
+@dataclass(frozen=True)
+class RegistryRecord:
+    inn: str
+    ogrn: str | None
+    number: str | None
+    registry_number: str | None
+    activity: list[str]
+    status: Status
+    issued_at: str | None
+    valid_to: str | None
+    authority: str | None
+    source: RegistrySource
+
+
+@dataclass(frozen=True)
+class PreparedSource:
+    source: RegistrySource
+    stale: bool
+    records_indexed: int
+    path: str
+
+
+@dataclass(frozen=True)
+class RegistryContext:
+    inn_scope: frozenset[str]
+    cache_dir: Path
+    offline: bool
+    refresh: bool
+    max_bytes: int
+    timeout_s: float
+    user_agent: str
+    refresh_h: int
+    max_age_h: int
+
+
+class RegistryAdapter(Protocol):
+    adapter_id: str
+    mode: Literal["snapshot", "lookup", "file"]
+
+    def prepare(self, ctx: RegistryContext) -> PreparedSource: ...
+
+    def lookup(self, inn: str) -> list[RegistryRecord]: ...
