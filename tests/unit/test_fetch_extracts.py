@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
@@ -47,12 +48,15 @@ def write_config(
     activity: str = "погрузочно-разгрузочная",
     refs: bool = True,
     rd_id: str = "1100000000",
+    form: str = "card",
+    extract_path: Path | None = None,
 ) -> Path:
     reference = (
         f'    registry_refs:\n      - {{license_type: rostrans.{license_type}, rd_id: "{rd_id}"}}\n'
         if refs
         else ""
     )
+    path_line = f"\n        path: {extract_path}" if extract_path is not None else ""
     body = f"""version: 2
 run:
   output_dir: {tmp_path}/out
@@ -80,7 +84,7 @@ companies:
       adapter: rostrans_lookup
       extract:
         enabled: true
-        form: card
+        form: {form}{path_line}
         refresh_h: 24
         max_age_h: 72
     types:
@@ -286,3 +290,64 @@ def test_factory_builds_the_lookup_adapter() -> None:
 
     assert isinstance(adapter, RostransLookupAdapter)
     assert adapter.reconcile_supported is False
+
+
+def test_pdf_form_stores_the_document_next_to_its_card(
+    tmp_path: Path, egrul_server: int, card_transport: None
+) -> None:
+    extracts = tmp_path / "extracts"
+    extracts.mkdir()
+    (extracts / "0000000000_rostrans_prr_port_2026-12-10.pdf").write_bytes(b"%PDF-1.7 scan")
+    config = write_config(tmp_path, egrul_server, form="pdf", extract_path=extracts)
+
+    result = run_fetch(load_config(config))
+
+    assert result.exit_code == 0
+    entry = result.event["companies"][0]
+    extract = entry["registry_extracts"][0]
+    assert extract["document_form"] == "pdf"
+    assert extract["path"].endswith(".pdf")
+    assert extract["change"] == "appeared"
+    assert {warning["code"] for warning in entry["warnings"]} >= {"extract_unknown_status"}
+
+    artifact = tmp_path / "out" / extract["path"]
+    assert artifact.read_bytes() == b"%PDF-1.7 scan"
+    card = json.loads(artifact.with_name(artifact.stem + ".card.json").read_text())
+    assert card["document_form"] == "pdf"
+    assert card["extract"]["path"] == extract["path"]
+    assert card["license"]["status"] == "unknown"
+
+
+def test_pdf_form_without_a_file_is_unavailable(
+    tmp_path: Path, egrul_server: int, card_transport: None
+) -> None:
+    extracts = tmp_path / "extracts"
+    extracts.mkdir()
+    config = write_config(tmp_path, egrul_server, form="pdf", extract_path=extracts)
+
+    result = run_fetch(load_config(config))
+
+    assert result.exit_code == 4
+    entry = result.event["companies"][0]
+    assert "file_missing" in entry["errors"][0]["message"]
+    assert entry["registry_extracts"][0]["change"] == "unavailable"
+
+
+def test_pdf_form_picks_the_newest_file_and_warns(
+    tmp_path: Path, egrul_server: int, card_transport: None
+) -> None:
+    extracts = tmp_path / "extracts"
+    extracts.mkdir()
+    old = extracts / "0000000000_rostrans_prr_port_2026-12-01.pdf"
+    old.write_bytes(b"%PDF-1.7 old")
+    new = extracts / "0000000000_rostrans_prr_port_2026-12-10.pdf"
+    new.write_bytes(b"%PDF-1.7 new")
+    os.utime(old, (1_700_000_000, 1_700_000_000))
+    config = write_config(tmp_path, egrul_server, form="pdf", extract_path=extracts)
+
+    result = run_fetch(load_config(config))
+
+    assert result.exit_code == 0
+    entry = result.event["companies"][0]
+    assert {warning["code"] for warning in entry["warnings"]} >= {"extract_multiple_files"}
+    assert entry["registry_extracts"][0]["path"].endswith("2026-12-10.pdf")

@@ -24,6 +24,13 @@ Golden inputs for parser and change-detection tests. CI never calls egrul.nalog.
   по одному кейсу на каждый вердикт (`match`, `egrul_lagging`, `registry_only`, `egrul_only`,
   `number_mismatch`, `terminated_in_registry`).
 - `snapshot_latest.json` — манифест кэша снапшота для теста `--offline`.
+- `rostrans_card_example.html` — обезличенная карточка записи реестра Ространснадзора
+  (`wire:initial-data` с `docsList[0]`): ПРР-лицензия примера, статус «Действует»,
+  `rdVersion 7` / `rdSubversion 0`, адрес — заглушка. Варианты («Приостановлена»,
+  «Прекращена», неизвестная формулировка, пустые поля) собираются из неё в тесте
+  `test_rostrans.py`, отдельные файлы не нужны.
+- `stub_egrul.py` — локальный HTTP-стенд протокола `egrul.nalog.ru` для end-to-end прогонов
+  без сети (`test_fetch_extracts.py` поднимает его на свободном порту).
 
 Снапшоты реестров могут содержать адреса и ФИО: в фикстуры кладём только вырезку с тестовыми
 ИНН, реальные компании — по согласованию, как и с PDF.
