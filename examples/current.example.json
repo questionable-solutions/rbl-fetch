@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "company_id": "company-a",
+  "department": "fstec",
+  "license_type": "fstec.tzki",
+  "extract": {
+    "path": "company-a/fstec/tzki/2026/2540000000_EGRUL_2026-12-09_ЮЭ9965-26-274449277.pdf",
+    "sha256": "9b2f6c1e4d8a0f3b5c7e9d1a2b4c6e8f0a1b3c5d7e9f1a2b3c4d5e6f708192a3",
+    "bytes": 428508,
+    "pages": 10,
+    "number": "ЮЭ9965-26-274449277",
+    "date": "2026-12-09"
+  },
+  "updated_at": "2026-12-09T01:30:41+10:00"
+}

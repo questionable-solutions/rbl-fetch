@@ -1,0 +1,98 @@
+{
+  "schema_version": 2,
+  "run_id": "20261209T013000Z-7f3a1c",
+  "tool": { "name": "rbl-fetch", "version": "0.2.0" },
+  "mode": "fetch",
+  "started_at": "2026-12-09T01:30:00+10:00",
+  "finished_at": "2026-12-09T01:31:12+10:00",
+  "config_sha256": "3f1c0a9e5b0d7c2a4e6f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5",
+  "config_files": [
+    { "path": "rbl.yaml", "sha256": "8a1d0c6b4f2e9a7d5c3b1f0e8d6c4a2b0f9e7d5c3b1a8f6e4d2c0b9a7f5e3d1c" },
+    { "path": "companies.yaml", "sha256": "b7e5d3c1a9f7e5d3c1b9a7f5e3d1c9b7a5f3e1d9c7b5a3f1e9d7c5b3a1f9e7d5" },
+    { "path": "license_types.yaml", "sha256": "c6d4b2a0f8e6d4b2a0f8e6d4b2a0f8e6d4b2a0f8e6d4b2a0f8e6d4b2a0f8e6d4" }
+  ],
+  "totals": { "companies": 2, "ok": 1, "changed": 1, "skipped": 0, "failed": 0 },
+  "companies": [
+    {
+      "company_id": "company-a",
+      "inn": "2540000000",
+      "ogrn": "1022500000000",
+      "status": "changed",
+      "extract": {
+        "path": "company-a/fstec/tzki/2026/2540000000_EGRUL_2026-12-09_ЮЭ9965-26-274449277.pdf",
+        "sha256": "9b2f6c1e4d8a0f3b5c7e9d1a2b4c6e8f0a1b3c5d7e9f1a2b3c4d5e6f708192a3",
+        "bytes": 428508,
+        "pages": 10,
+        "number": "ЮЭ9965-26-274449277",
+        "date": "2026-12-09",
+        "stored": true,
+        "previous": "company-a/fstec/tzki/2026/archive/2540000000_EGRUL_2026-12-08_ЮЭ9965-26-274448901.pdf"
+      },
+      "licenses": [
+        {
+          "license_type": "fstec.tzki",
+          "department": "fstec",
+          "change": "appeared",
+          "license": {
+            "number": "Л050-00101-25/00012345",
+            "issued_at": "2026-12-08",
+            "valid_to": "бессрочно",
+            "activity": "Разработка и производство средств защиты конфиденциальной информации",
+            "authority": "ФСТЭК России",
+            "raw": "Серия и номер лицензии Л050-00101-25/00012345 Дата лицензии 08.12.2026 ..."
+          },
+          "previous": null
+        },
+        {
+          "license_type": "rostrans.auto",
+          "department": "rostrans",
+          "change": "unchanged",
+          "license": {
+            "number": "АК-25-000123",
+            "issued_at": "2025-03-14",
+            "valid_to": "бессрочно",
+            "activity": "Перевозки пассажиров и иных лиц автобусами",
+            "authority": "Ространснадзор",
+            "raw": "Серия и номер лицензии АК-25-000123 Дата лицензии 14.03.2025 ..."
+          },
+          "previous": {
+            "number": "АК-25-000123",
+            "issued_at": "2025-03-14",
+            "valid_to": "бессрочно",
+            "activity": "Перевозки пассажиров и иных лиц автобусами",
+            "authority": "Ространснадзор"
+          }
+        }
+      ],
+      "unmatched": [
+        {
+          "number": "02970",
+          "activity": "Деятельность по монтажу, техническому обслуживанию и ремонту средств обеспечения пожарной безопасности зданий и сооружений",
+          "authority": "МЧС России",
+          "reason": "unknown_authority",
+          "department": null
+        }
+      ],
+      "errors": []
+    },
+    {
+      "company_id": "fit",
+      "inn": "2540000001",
+      "ogrn": "1022500000001",
+      "status": "no_changes",
+      "extract": {
+        "path": "fit/rostrans/auto/2026/2540000001_EGRUL_2026-12-05_ЮЭ9965-26-274400113.pdf",
+        "sha256": "6f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0",
+        "bytes": 312640,
+        "pages": 7,
+        "number": "ЮЭ9965-26-274400113",
+        "date": "2026-12-05",
+        "stored": false,
+        "previous": null
+      },
+      "licenses": [],
+      "unmatched": [],
+      "errors": []
+    }
+  ]
+}

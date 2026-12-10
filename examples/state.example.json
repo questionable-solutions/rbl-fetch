@@ -1,0 +1,42 @@
+{
+  "schema_version": 2,
+  "company_id": "company-a",
+  "inn": "2540000000",
+  "ogrn": "1022500000000",
+  "last_run_id": "20261209T013000Z-7f3a1c",
+  "last_extract": {
+    "date": "2026-12-09",
+    "number": "ЮЭ9965-26-274449277",
+    "sha256": "9b2f6c1e4d8a0f3b5c7e9d1a2b4c6e8f0a1b3c5d7e9f1a2b3c4d5e6f708192a3",
+    "path": "company-a/fstec/tzki/2026/2540000000_EGRUL_2026-12-09_ЮЭ9965-26-274449277.pdf",
+    "stored": true
+  },
+  "licenses": [
+    {
+      "license_type": "fstec.tzki",
+      "department": "fstec",
+      "fingerprint": "c1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f80",
+      "number": "Л050-00101-25/00012345",
+      "issued_at": "2026-12-08",
+      "valid_to": "бессрочно",
+      "activity": "Разработка и производство средств защиты конфиденциальной информации",
+      "authority": "ФСТЭК России",
+      "first_seen": "2026-12-09T01:30:41+10:00",
+      "last_seen": "2026-12-09T01:30:41+10:00",
+      "status": "active"
+    },
+    {
+      "license_type": "rostrans.auto",
+      "department": "rostrans",
+      "fingerprint": "d2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091",
+      "number": "АК-25-000123",
+      "issued_at": "2025-03-14",
+      "valid_to": "бессрочно",
+      "activity": "Перевозки пассажиров и иных лиц автобусами",
+      "authority": "Ространснадзор",
+      "first_seen": "2026-11-02T01:12:07+10:00",
+      "last_seen": "2026-12-09T01:30:52+10:00",
+      "status": "active"
+    }
+  ]
+}

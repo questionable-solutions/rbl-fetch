@@ -1,0 +1,229 @@
+{
+  "schema_version": 2,
+  "run_id": "20261209T010000Z-2c9e44",
+  "tool": { "name": "rbl-fetch", "version": "0.2.0" },
+  "mode": "reconcile",
+  "started_at": "2026-12-09T01:00:00+10:00",
+  "finished_at": "2026-12-09T01:00:48+10:00",
+  "config_sha256": "3f1c0a9e5b0d7c2a4e6f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5",
+  "config_files": [
+    { "path": "rbl.yaml", "sha256": "8a1d0c6b4f2e9a7d5c3b1f0e8d6c4a2b0f9e7d5c3b1a8f6e4d2c0b9a7f5e3d1c" },
+    { "path": "companies.yaml", "sha256": "b7e5d3c1a9f7e5d3c1b9a7f5e3d1c9b7a5f3e1d9c7b5a3f1e9d7c5b3a1f9e7d5" },
+    { "path": "license_types.yaml", "sha256": "c6d4b2a0f8e6d4b2a0f8e6d4b2a0f8e6d4b2a0f8e6d4b2a0f8e6d4b2a0f8e6d4" }
+  ],
+  "registries": [
+    {
+      "department": "fstec",
+      "adapter": "fstec_snapshot",
+      "dataset_id": "fstec-reg1",
+      "source": "https://reestr.fstec.ru/?option=com_rajax&module=rfiles&method=download&format=file&mod=207&file=1",
+      "status": "ok",
+      "snapshot": {
+        "path": "fstec/fstec-reg1/2026-12-07/reg1.csv",
+        "sha256": "4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c",
+        "bytes": 514000,
+        "fetched_at": "2026-12-09T01:00:12+10:00",
+        "published_at": "2026-12-07T17:39:00+03:00"
+      },
+      "records": 1617,
+      "errors": []
+    },
+    {
+      "department": "rostrans",
+      "adapter": "file_csv",
+      "dataset_id": "rostrans-lic",
+      "source": "/config/registries/rostrans.csv",
+      "status": "stale",
+      "snapshot": {
+        "path": "rostrans/rostrans-lic/2025-10-27/rostrans.csv",
+        "sha256": "5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d",
+        "bytes": 8730000,
+        "fetched_at": "2026-12-09T01:00:31+10:00",
+        "published_at": "2025-10-27T00:00:00+03:00"
+      },
+      "records": 4210,
+      "errors": []
+    }
+  ],
+  "totals": { "companies": 2, "ok": 0, "no_baseline": 1, "mismatch": 1, "partial": 0, "skipped": 0, "failed": 0 },
+  "by_verdict": {
+    "match": 1,
+    "egrul_lagging": 1,
+    "registry_only": 0,
+    "egrul_only": 0,
+    "number_mismatch": 1,
+    "terminated_in_registry": 0,
+    "no_egrul_state": 1,
+    "not_checked": 1
+  },
+  "companies": [
+    {
+      "company_id": "company-a",
+      "inn": "2540000000",
+      "ogrn": "1022500000000",
+      "status": "mismatch",
+      "licenses": [
+        {
+          "license_type": "fstec.tzki",
+          "department": "fstec",
+          "verdict": "match",
+          "required": true,
+          "numbers_relation": "equal",
+          "registry": {
+            "number": "Л050-00101-25/00012345",
+            "registry_number": "Л050-00101-25/00012345",
+            "status": "active",
+            "issued_at": "2026-12-08",
+            "valid_to": null,
+            "activity": "Техническая защита конфиденциальной информации",
+            "authority": "ФСТЭК России",
+            "source": {
+              "dataset_id": "fstec-reg1",
+              "published_at": "2026-12-07T17:39:00+03:00",
+              "fetched_at": "2026-12-09T01:00:12+10:00",
+              "sha256": "4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c"
+            }
+          },
+          "egrul": {
+            "number": "Л050-00101-25/00012345",
+            "issued_at": "2026-12-08",
+            "valid_to": "бессрочно",
+            "activity": "Разработка и производство средств защиты конфиденциальной информации",
+            "authority": "ФСТЭК России",
+            "last_seen": "2026-12-09T01:30:41+10:00",
+            "from_state_run_id": "20261209T013000Z-7f3a1c"
+          },
+          "notes": null
+        },
+        {
+          "license_type": "fstec.szki",
+          "department": "fstec",
+          "verdict": "egrul_lagging",
+          "required": false,
+          "numbers_relation": null,
+          "registry": {
+            "number": "Л050-00102-26/00054321",
+            "registry_number": "Л050-00102-26/00054321",
+            "status": "active",
+            "issued_at": "2026-12-04",
+            "valid_to": null,
+            "activity": "Разработка и производство средств защиты конфиденциальной информации",
+            "authority": "ФСТЭК России",
+            "source": {
+              "dataset_id": "fstec-reg1",
+              "published_at": "2026-12-07T17:39:00+03:00",
+              "fetched_at": "2026-12-09T01:00:12+10:00",
+              "sha256": "4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c"
+            }
+          },
+          "egrul": {
+            "number": null,
+            "issued_at": null,
+            "valid_to": null,
+            "activity": null,
+            "authority": null,
+            "last_seen": null,
+            "from_state_run_id": "20261209T013000Z-7f3a1c"
+          },
+          "notes": "лицензия выдана 2026-12-04, в ЕГРЮЛ появляется в течение 5 рабочих дней"
+        },
+        {
+          "license_type": "rostrans.auto",
+          "department": "rostrans",
+          "verdict": "number_mismatch",
+          "required": false,
+          "numbers_relation": "different",
+          "registry": {
+            "number": "АК-25-000123",
+            "registry_number": "АК-25-000123",
+            "status": "active",
+            "issued_at": "2025-03-14",
+            "valid_to": null,
+            "activity": "Перевозки пассажиров и иных лиц автобусами",
+            "authority": "Ространснадзор",
+            "source": {
+              "dataset_id": "rostrans-lic",
+              "published_at": "2025-10-27T00:00:00+03:00",
+              "fetched_at": "2026-12-09T01:00:31+10:00",
+              "sha256": "5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"
+            }
+          },
+          "egrul": {
+            "number": "02970",
+            "issued_at": "2013-06-18",
+            "valid_to": "бессрочно",
+            "activity": "Перевозки пассажиров и иных лиц автобусами",
+            "authority": "Ространснадзор",
+            "last_seen": "2026-12-09T01:30:52+10:00",
+            "from_state_run_id": "20261209T013000Z-7f3a1c"
+          },
+          "notes": "в ЕГРЮЛ номер старого формата (до 2021), сверять по реестру"
+        },
+        {
+          "license_type": "rkn.comm",
+          "department": "rkn",
+          "verdict": "not_checked",
+          "required": false,
+          "numbers_relation": null,
+          "registry": null,
+          "egrul": {
+            "number": null,
+            "issued_at": null,
+            "valid_to": null,
+            "activity": null,
+            "authority": null,
+            "last_seen": null,
+            "from_state_run_id": "20261209T013000Z-7f3a1c"
+          },
+          "notes": "адаптер реестра не настроен (registry.adapter: none)"
+        }
+      ],
+      "errors": []
+    },
+    {
+      "company_id": "fit",
+      "inn": "2540000001",
+      "ogrn": "1022500000001",
+      "status": "no_baseline",
+      "licenses": [
+        {
+          "license_type": "rostrans.auto",
+          "department": "rostrans",
+          "verdict": "no_egrul_state",
+          "required": false,
+          "numbers_relation": null,
+          "registry": {
+            "number": "АК-25-000777",
+            "registry_number": "АК-25-000777",
+            "status": "active",
+            "issued_at": "2026-11-20",
+            "valid_to": null,
+            "activity": "Перевозки пассажиров и иных лиц автобусами",
+            "authority": "Ространснадзор",
+            "source": {
+              "dataset_id": "rostrans-lic",
+              "published_at": "2025-10-27T00:00:00+03:00",
+              "fetched_at": "2026-12-09T01:00:31+10:00",
+              "sha256": "5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"
+            }
+          },
+          "egrul": {
+            "number": null,
+            "issued_at": null,
+            "valid_to": null,
+            "activity": null,
+            "authority": null,
+            "last_seen": null,
+            "from_state_run_id": null
+          },
+          "notes": "состояния ЕГРЮЛ по компании нет: сверка без базы"
+        }
+      ],
+      "errors": []
+    }
+  ],
+  "warnings": [
+    { "code": "registry_stale", "message": "rostrans: выгрузка от 2025-10-27 старше max_age_h=8760 ч" },
+    { "code": "no_egrul_state", "message": "fit: состояние отсутствует, вердикты построены только по реестру" }
+  ]
+}
