@@ -13,7 +13,8 @@ from typing import Any
 from rbl_fetch.matching import normalize
 from rbl_fetch.storage import ExtractRef
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+LEGACY_SCHEMAS = (2,)
 
 
 @dataclass(frozen=True)
@@ -147,8 +148,9 @@ def load_state(path: Path) -> CompanyState | None:
     if not path.is_file():
         return None
     payload = json.loads(path.read_text(encoding="utf-8"))
-    if payload.get("schema_version") != SCHEMA_VERSION:
-        raise ValueError(f"unsupported state schema: {payload.get('schema_version')!r}")
+    schema = payload.get("schema_version")
+    if schema != SCHEMA_VERSION and schema not in LEGACY_SCHEMAS:
+        raise ValueError(f"unsupported state schema: {schema!r}")
     licences = [
         StoredLicence(
             license_type=item["license_type"],

@@ -113,48 +113,35 @@ def _status_of(changes: list[Change], previous_exists: bool) -> str:
     return "no_changes"
 
 
-def _store_extracts(
+def _store_egrul(
     storage: Storage,
     company: Company,
-    licences: list[QualifiedType],
-    matched_types: set[str],
     payload: bytes,
     number: str,
     pages: int,
     changed: bool,
     tz: ZoneInfo,
-) -> tuple[ExtractRef | None, bool, str | None, list[dict[str, Any]]]:
-    """Write the PDF to every type directory that matched; return the reference and flags."""
-    today = datetime.now(tz).date().isoformat()
-    sha = sha256_bytes(payload)
-    first_ref: ExtractRef | None = None
-    stored_any = False
-    previous_any: str | None = None
-    per_type: list[dict[str, Any]] = []
-    safe_number = number.replace("/", "-")
-    for licence in sorted(licences, key=lambda item: item.license_type):
-        if licence.license_type not in matched_types:
-            continue
-        directory = storage.directory(company.id, company.inn, licence, datetime.now(tz).year)
-        target = directory / f"{company.inn}_EGRUL_{today}_{safe_number}.pdf"
-        ref = ExtractRef(
-            path=storage.relative(target),
-            sha256=sha,
-            bytes=len(payload),
-            pages=pages,
-            number=number,
-            date=today,
-        )
-        stored, previous = storage.store(
-            directory, payload, ref, licence, company.id, changed=changed
-        )
-        stored_any = stored_any or stored
-        previous_any = previous_any or previous
-        first_ref = first_ref or ref
-        per_type.append(
-            {"license_type": licence.license_type, "stored": stored, "previous": previous}
-        )
-    return first_ref, stored_any, previous_any, per_type
+) -> tuple[ExtractRef, bool, str | None, bool]:
+    """Write the company's single EGRUL extract (spec.md §7.1); return ref, flags."""
+    today = datetime.now(tz).date()
+    directory = storage.egrul_directory(company.id, company.inn, today=today)
+    safe_number = (number or "NA").replace("/", "-")
+    target = directory / f"{company.inn}_EGRUL_{today.isoformat()}_{safe_number}.pdf"
+    candidate = ExtractRef(
+        path=storage.relative(target),
+        sha256=sha256_bytes(payload),
+        bytes=len(payload),
+        pages=pages,
+        number=number,
+        date=today.isoformat(),
+    )
+    stored, previous, recovered = storage.store_egrul(
+        company.id, company.inn, payload, candidate, changed=changed, today=today
+    )
+    if stored:
+        return candidate, True, previous, recovered
+    existing, _ = storage.egrul_current(directory)
+    return existing or candidate, False, previous, recovered
 
 
 def _process_company(
@@ -174,6 +161,10 @@ def _process_company(
         "extract": None,
         "licenses": [],
         "unmatched": [],
+        "storage": [],
+        "registry_extracts": [],
+        "missing_required": [],
+        "warnings": [],
         "errors": [],
     }
     try:
@@ -219,9 +210,17 @@ def _process_company(
 
     number, pages = _extract_meta(text)
     changed = any(change.change != "unchanged" for change in changes)
-    ref, stored, previous_path, per_type = _store_extracts(
-        storage, company, licences, matched_types, payload, number, pages, changed, tz
+    ref, stored, previous_path, recovered = _store_egrul(
+        storage, company, payload, number, pages, changed, tz
     )
+    if recovered:
+        entry["warnings"] = [
+            {
+                "code": "storage_recovered",
+                "message": "current.json отсутствовал или указывал на удалённый файл; "
+                "актуальная выписка восстановлена по самому свежему файлу",
+            }
+        ]
 
     entry["status"] = _status_of(changes, previous is not None)
     missing_required = [
@@ -231,22 +230,17 @@ def _process_company(
     ]
     if missing_required:
         entry["status"] = "missing_required"
-    if ref is not None:
-        entry["extract"] = ref.as_event(stored=stored, previous=previous_path)
+    entry["extract"] = ref.as_event(stored=stored, previous=previous_path)
     entry["licenses"] = [change.as_event() for change in changes]
     entry["unmatched"] = unmatched
-    entry["storage"] = per_type
+    entry["storage"] = []
+    entry["registry_extracts"] = []
     entry["missing_required"] = missing_required
 
     state = previous or CompanyState(company_id=company.id, inn=company.inn, ogrn=company.ogrn)
     state.last_run_id = run_id
     state.licences = new_licences
-    save_state(
-        state_path(state_dir, company.id),
-        state,
-        ref or ExtractRef(path="", sha256="", bytes=0, pages=None, number=None, date=""),
-        stored,
-    )
+    save_state(state_path(state_dir, company.id), state, ref, stored)
     return entry, 0
 
 
@@ -323,6 +317,7 @@ def run_fetch(
         started_at=started,
         finished_at=timestamp(config.run.timezone),
         loaded=loaded,
+        schema_version=config.events.schema_version,
     )
     event.update(
         {

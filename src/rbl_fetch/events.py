@@ -20,9 +20,10 @@ def envelope(
     started_at: str,
     finished_at: str,
     loaded: LoadedConfig,
+    schema_version: int,
 ) -> dict[str, Any]:
     return {
-        "schema_version": 2,
+        "schema_version": schema_version,
         "run_id": run_id,
         "tool": {"name": "rbl-fetch", "version": version},
         "mode": mode,

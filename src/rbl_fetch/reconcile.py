@@ -440,6 +440,7 @@ def run_reconcile(
         started_at=started,
         finished_at=finished,
         loaded=loaded,
+        schema_version=config.events.schema_version,
     )
     event.update(
         {
