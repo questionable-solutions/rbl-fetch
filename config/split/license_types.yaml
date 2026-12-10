@@ -1,0 +1,68 @@
+# Ведомства и их типы лицензий (spec.md §4.3.4).
+# Полный id типа — "<ведомство>.<тип>". authority_any ведомства — общий фильтр по органу,
+# тип может переопределить его своим authority_any. Матчинг — по подстрокам, spec.md §5.3.
+license_types:
+  fstec:
+    title: "ФСТЭК России"
+    authority_any: ["ФСТЭК", "техническому и экспортному контролю"]
+    url: "https://reestr.fstec.ru/"
+    lag_grace_days: 14           # пример переопределения окна «ЕГРЮЛ ещё не успел» (дефолт 10)
+    registry:
+      adapter: fstec_snapshot
+      dataset_id: "fstec-reg1"
+      url: "https://reestr.fstec.ru/?option=com_rajax&module=rfiles&method=download&format=file&mod=207&file=1"
+      format: csv
+      refresh_h: 24
+      max_age_h: 48
+    types:
+      tzki:
+        title: "Техническая защита конфиденциальной информации"
+        activity_all: ["техническая защита конфиденциальной информации"]
+        activity_none: ["государственной тайны"]
+        required: true
+      szki:
+        title: "Разработка и производство средств защиты конфиденциальной информации"
+        activity_all: ["разработка и производство средств защиты конфиденциальной информации"]
+        required: false
+
+  rkn:
+    title: "Роскомнадзор"
+    authority_any: ["Роскомнадзор", "связи, информационных технологий"]
+    url: "https://rkn.gov.ru/opendata/7705846236-LicComm/"
+    registry:
+      adapter: none              # адаптер rkn_snapshot — этап M8 (spec.md, Приложение D)
+      dataset_id: "7705846236-LicComm"
+    types:
+      comm:
+        title: "Оказание услуг связи"
+        activity_any: ["оказание услуг связи", "услуг связи"]
+        required: false
+
+  rostrans:
+    title: "Ространснадзор"
+    authority_any: ["Ространснадзор", "транспортному надзору"]
+    url: "https://rostransnadzor.gov.ru/"
+    registry:
+      adapter: file_csv          # выгрузка ведомства не бывает чаще раза в год — кладём файлом
+      dataset_id: "rostrans-lic"
+      path: /config/registries/rostrans.csv
+      format: csv
+      encoding: utf-8
+      delimiter: ","
+      activity_separator: ";"
+      refresh_h: 168
+      max_age_h: 8760            # год: источник обновляется редко, stale ожидаем
+      mapping:
+        inn: "ИНН"
+        ogrn: "ОГРН"
+        number: "Регистрационный номер лицензии"
+        issued_at: "Дата выдачи"
+        valid_to: "Дата окончания"
+        activity: "Виды работ"
+        status: "Статус"
+        authority: "Лицензирующий орган"
+    types:
+      auto:
+        title: "Перевозки пассажиров автобусами"
+        activity_any: ["перевозкам пассажиров", "перевозки пассажиров"]
+        required: false

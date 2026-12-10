@@ -1,0 +1,12 @@
+# Команда reconcile (spec.md §8.2): предварительная сверка с ведомственными реестрами.
+reconcile:
+  cache_dir: /data/_registries
+  report_dir: /data/_reconcile
+  lag_grace_days: 10             # 5 рабочих дней на передачу в ЕГРЮЛ + запас
+  snapshot_max_age_h: 36
+  snapshot_max_bytes: 314572800  # 300 МБ: РКН XML целиком больше, поэтому потоково
+  download_timeout_s: 600
+  offline: false
+  fail_on_mismatch: false        # true → расхождения дают код 5 (жёсткий гейт в DAG)
+  include_unchanged: true        # в отчёт попадают и match
+  emit: both

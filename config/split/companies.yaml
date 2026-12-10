@@ -1,0 +1,17 @@
+# Список компаний группы. id — стабильный слаг для путей и state.
+# departments раскрывается во все типы ведомства; license_types — точечные полные id.
+companies:
+  - id: company-a
+    name: 'ПАО «Пример-Порт»'
+    inn: "2540000000"            # TODO: реальный ИНН
+    ogrn: "1022500000000"        # TODO: реальный ОГРН
+    departments: [fstec]
+    license_types: [rostrans.auto, rkn.comm]
+    enabled: true
+    tags: [group]
+
+  - id: company-b
+    name: 'ПАО «Пример-Транспорт»'
+    inn: "2540000001"            # TODO: реальный ИНН
+    license_types: [rostrans.auto]
+    enabled: true

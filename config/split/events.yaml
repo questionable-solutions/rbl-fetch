@@ -1,0 +1,6 @@
+events:
+  path: /data/_events
+  format: json                   # один документ на прогон
+  schema_version: 2
+  emit_to_stdout: true
+  include_unchanged: false       # в событие fetch только изменения и ошибки

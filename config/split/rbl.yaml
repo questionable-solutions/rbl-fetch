@@ -1,0 +1,14 @@
+# rbl-fetch — корневой файл раскладки split (spec.md §4.2).
+# Каждый раздел лежит в своём файле; имя файла = имя раздела.
+# Этот конфиг семантически эквивалентен config/example.yaml: одинаковый config_sha256.
+
+version: 2
+
+include:
+  run: run.yaml
+  egrul: egrul.yaml
+  storage: storage.yaml
+  events: events.yaml
+  reconcile: reconcile.yaml
+  companies: companies.yaml
+  license_types: license_types.yaml

@@ -1,0 +1,156 @@
+# rbl-fetch — пример конфигурации, раскладка single (все разделы в одном файле).
+# Схема — spec.md §4.3; эквивалентная раскладка split — config/split/.
+# Реквизиты в примере — заглушки: перед запуском заполнить реальные ИНН/ОГРН.
+
+version: 2
+
+run:
+  output_dir: /data
+  emit: both                     # stdout | file | both
+  dry_run: false
+  timezone: Asia/Vladivostok     # только для имён файлов и логов
+  user_agent: "rbl-fetch/0.2 (+licensing@example.com)"
+  rate_limit:
+    min_interval_s: 3.0          # пауза между компаниями
+    jitter_s: 2.0                # случайная добавка, чтобы не бить в сервис залпом
+    max_companies_per_run: 200
+  retries:
+    attempts: 3
+    backoff_s: 2.0
+    max_backoff_s: 30.0
+  timeouts:
+    connect_s: 10
+    read_s: 60
+  captcha_policy: pause_and_exit # единственная допустимая политика в v1
+  signature:
+    verify: false                # true требует внешнего ГОСТ-провайдера
+    verifier: null               # "cryptopro" | "pdfsig" | "command"
+    command: null                # например: "/usr/local/bin/verify-ukep {pdf} {sig}"
+    require_valid: false         # true = не принимать PDF без валидной подписи
+  retention_days: 730
+
+egrul:
+  base_url: "https://egrul.nalog.ru"
+  index_path: "/index.html"
+  poll_interval_s: 1.5
+  poll_timeout_s: 60
+
+storage:
+  kind: filesystem               # v1: только filesystem
+  # {department} и {license_type} — двухуровневое дерево; {license_type} требует {department}
+  layout: "{company_id}/{department}/{license_type}/{year}"
+  keep: current                  # одна актуальная выписка + archive/; all — каждая (spec.md §7.1)
+  write_manifest: true
+
+events:
+  path: /data/_events
+  format: json                   # один документ на прогон
+  schema_version: 2
+  emit_to_stdout: true
+  include_unchanged: false       # в событие fetch только изменения и ошибки
+
+# Команда reconcile (spec.md §8.2): предварительная сверка с ведомственными реестрами.
+reconcile:
+  cache_dir: /data/_registries
+  report_dir: /data/_reconcile
+  lag_grace_days: 10             # 5 рабочих дней на передачу в ЕГРЮЛ + запас
+  snapshot_max_age_h: 36
+  snapshot_max_bytes: 314572800  # 300 МБ: РКН XML целиком больше, поэтому потоково
+  download_timeout_s: 600
+  offline: false
+  fail_on_mismatch: false        # true → расхождения дают код 5 (жёсткий гейт в DAG)
+  include_unchanged: true        # в отчёт попадают и match
+  emit: both
+
+# Список компаний группы. id — стабильный слаг для путей и state.
+# departments раскрывается во все типы ведомства; license_types — точечные полные id.
+companies:
+  - id: company-a
+    name: 'ПАО «Пример-Порт»'
+    inn: "2540000000"            # TODO: реальный ИНН
+    ogrn: "1022500000000"        # TODO: реальный ОГРН
+    departments: [fstec]
+    license_types: [rostrans.auto, rkn.comm]
+    enabled: true
+    tags: [group]
+
+  - id: company-b
+    name: 'ПАО «Пример-Транспорт»'
+    inn: "2540000001"            # TODO: реальный ИНН
+    license_types: [rostrans.auto]
+    enabled: true
+
+# Ведомства и их типы лицензий (spec.md §4.3.4).
+# Полный id типа — "<ведомство>.<тип>". authority_any ведомства — общий фильтр по органу,
+# тип может переопределить его своим authority_any. Матчинг — по подстрокам, spec.md §5.3.
+license_types:
+  fstec:
+    title: "ФСТЭК России"
+    authority_any: ["ФСТЭК", "техническому и экспортному контролю"]
+    url: "https://reestr.fstec.ru/"
+    lag_grace_days: 14           # пример переопределения окна «ЕГРЮЛ ещё не успел» (дефолт 10)
+    registry:
+      adapter: fstec_snapshot
+      dataset_id: "fstec-reg1"
+      url: "https://reestr.fstec.ru/?option=com_rajax&module=rfiles&method=download&format=file&mod=207&file=1"
+      format: csv
+      refresh_h: 24
+      max_age_h: 48
+    types:
+      tzki:
+        title: "Техническая защита конфиденциальной информации"
+        activity_all: ["техническая защита конфиденциальной информации"]
+        activity_none: ["государственной тайны"]
+        required: true
+      szki:
+        title: "Разработка и производство средств защиты конфиденциальной информации"
+        activity_all: ["разработка и производство средств защиты конфиденциальной информации"]
+        required: false
+
+  rkn:
+    title: "Роскомнадзор"
+    authority_any: ["Роскомнадзор", "связи, информационных технологий"]
+    url: "https://rkn.gov.ru/opendata/7705846236-LicComm/"
+    registry:
+      adapter: none              # адаптер rkn_snapshot — этап M8 (spec.md, Приложение D)
+      dataset_id: "7705846236-LicComm"
+    types:
+      comm:
+        title: "Оказание услуг связи"
+        activity_any: ["оказание услуг связи", "услуг связи"]
+        required: false
+
+  # ТЗ 0.3 (M10): вместо file_csv планируется rostrans_lookup + выписки по типам. Целевой блок:
+  #   registry:
+  #     adapter: rostrans_lookup
+  #     extract: {enabled: true, form: auto, refresh_h: 24, max_age_h: 72}
+  #   в companies[].registry_refs: [{license_type: rostrans.prr_port, rd_id: "1100000000"}]
+  # Код 0.2 этих ключей не знает — блок закомментирован до реализации (spec.md §5.6, §7.6, §8.3).
+  rostrans:
+    title: "Ространснадзор" 
+    authority_any: ["Ространснадзор", "транспортному надзору"]
+    url: "https://rostransnadzor.gov.ru/"
+    registry:
+      adapter: file_csv          # выгрузка ведомства не бывает чаще раза в год — кладём файлом
+      dataset_id: "rostrans-lic"
+      path: /config/registries/rostrans.csv
+      format: csv
+      encoding: utf-8
+      delimiter: ","
+      activity_separator: ";"
+      refresh_h: 168
+      max_age_h: 8760            # год: источник обновляется редко, stale ожидаем
+      mapping:
+        inn: "ИНН"
+        ogrn: "ОГРН"
+        number: "Регистрационный номер лицензии"
+        issued_at: "Дата выдачи"
+        valid_to: "Дата окончания"
+        activity: "Виды работ"
+        status: "Статус"
+        authority: "Лицензирующий орган"
+    types:
+      auto:
+        title: "Перевозки пассажиров автобусами"
+        activity_any: ["перевозкам пассажиров", "перевозки пассажиров"]
+        required: false

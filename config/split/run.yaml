@@ -1,0 +1,24 @@
+run:
+  output_dir: /data
+  emit: both                     # stdout | file | both
+  dry_run: false
+  timezone: Asia/Vladivostok     # только для имён файлов и логов
+  user_agent: "rbl-fetch/0.2 (+licensing@example.com)"
+  rate_limit:
+    min_interval_s: 3.0          # пауза между компаниями
+    jitter_s: 2.0                # случайная добавка, чтобы не бить в сервис залпом
+    max_companies_per_run: 200
+  retries:
+    attempts: 3
+    backoff_s: 2.0
+    max_backoff_s: 30.0
+  timeouts:
+    connect_s: 10
+    read_s: 60
+  captcha_policy: pause_and_exit # единственная допустимая политика в v1
+  signature:
+    verify: false                # true требует внешнего ГОСТ-провайдера
+    verifier: null               # "cryptopro" | "pdfsig" | "command"
+    command: null                # например: "/usr/local/bin/verify-ukep {pdf} {sig}"
+    require_valid: false         # true = не принимать PDF без валидной подписи
+  retention_days: 730

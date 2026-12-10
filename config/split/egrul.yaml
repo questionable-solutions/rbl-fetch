@@ -1,0 +1,5 @@
+egrul:
+  base_url: "https://egrul.nalog.ru"
+  index_path: "/index.html"
+  poll_interval_s: 1.5
+  poll_timeout_s: 60
