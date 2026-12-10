@@ -82,6 +82,65 @@ class StoredLicence:
 
 
 @dataclass
+class RegistryExtract:
+    """One registry extract per licence type (spec.md §7.2, §7.6)."""
+
+    license_type: str
+    department: str
+    document_form: str
+    status: str
+    status_caption: str
+    path: str
+    sha256: str
+    bytes: int
+    fetched_at: str
+    rd_id: str | None = None
+    erul: str | None = None
+    number: str | None = None
+    issued_at: str | None = None
+    valid_to: str | None = None
+    registry_version: str | None = None
+    published_at: str | None = None
+    stale: bool = False
+
+    def as_state(self) -> dict[str, Any]:
+        return {
+            "license_type": self.license_type,
+            "department": self.department,
+            "document_form": self.document_form,
+            "rd_id": self.rd_id,
+            "erul": self.erul,
+            "number": self.number,
+            "issued_at": self.issued_at,
+            "valid_to": self.valid_to,
+            "status": self.status,
+            "status_caption": self.status_caption,
+            "registry_version": self.registry_version,
+            "extract": {"path": self.path, "sha256": self.sha256, "bytes": self.bytes},
+            "fetched_at": self.fetched_at,
+            "published_at": self.published_at,
+            "stale": self.stale,
+        }
+
+    def as_event(self, *, change: str, stored: bool, previous: str | None) -> dict[str, Any]:
+        return {
+            "license_type": self.license_type,
+            "document_form": self.document_form,
+            "rd_id": self.rd_id,
+            "erul": self.erul,
+            "status": self.status,
+            "status_caption": self.status_caption,
+            "registry_version": self.registry_version,
+            "change": change,
+            "path": self.path,
+            "sha256": self.sha256,
+            "stored": stored,
+            "previous": previous,
+            "stale": self.stale,
+        }
+
+
+@dataclass
 class CompanyState:
     company_id: str
     inn: str
@@ -90,10 +149,15 @@ class CompanyState:
     last_extract: ExtractRef | None = None
     stored: bool = False
     licences: list[StoredLicence] = field(default_factory=list)
+    registry_extracts: list[RegistryExtract] = field(default_factory=list)
 
     @property
     def by_type(self) -> dict[str, StoredLicence]:
         return {item.license_type: item for item in self.licences}
+
+    @property
+    def registry_by_type(self) -> dict[str, RegistryExtract]:
+        return {item.license_type: item for item in self.registry_extracts}
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -106,6 +170,7 @@ class CompanyState:
             if self.last_extract
             else None,
             "licenses": [item.as_state() for item in self.licences],
+            "registry_extracts": [item.as_state() for item in self.registry_extracts],
         }
 
 
@@ -175,6 +240,28 @@ def load_state(path: Path) -> CompanyState | None:
         last_extract=_parse_extract(payload.get("last_extract")),
         stored=bool(payload.get("last_extract", {}).get("stored", True)),
         licences=licences,
+        registry_extracts=[
+            RegistryExtract(
+                license_type=item["license_type"],
+                department=item.get("department", item["license_type"].split(".")[0]),
+                document_form=item.get("document_form", "card"),
+                status=item.get("status", "unknown"),
+                status_caption=item.get("status_caption", ""),
+                path=str((item.get("extract") or {}).get("path", "")),
+                sha256=str((item.get("extract") or {}).get("sha256", "")),
+                bytes=int((item.get("extract") or {}).get("bytes", 0) or 0),
+                fetched_at=item.get("fetched_at", ""),
+                rd_id=item.get("rd_id"),
+                erul=item.get("erul"),
+                number=item.get("number"),
+                issued_at=item.get("issued_at"),
+                valid_to=item.get("valid_to"),
+                registry_version=item.get("registry_version"),
+                published_at=item.get("published_at"),
+                stale=bool(item.get("stale", False)),
+            )
+            for item in payload.get("registry_extracts", [])
+        ],
     )
 
 

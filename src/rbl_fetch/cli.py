@@ -85,6 +85,13 @@ def build_parser() -> argparse.ArgumentParser:
     fetch.add_argument(
         "--dry-run", action="store_true", default=None, help="resolve and report, write nothing"
     )
+    fetch.add_argument(
+        "--no-extracts",
+        action="store_true",
+        default=False,
+        dest="no_extracts",
+        help="skip registry extracts: EGRUL only, registry_extracts[] stays empty (spec.md §6.1)",
+    )
 
     reconcile = sub.add_parser(
         "reconcile",
@@ -189,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
                 events_dir=Path(args.events) if args.events else None,
                 emit_mode=args.emit,
                 dry_run=args.dry_run,
+                skip_extracts=args.no_extracts,
             )
             return fetch_result.exit_code
         if args.command == "reconcile":

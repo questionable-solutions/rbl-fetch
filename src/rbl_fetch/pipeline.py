@@ -21,6 +21,7 @@ from rbl_fetch.egrul import CaptchaRequired, EgrulClient, EgrulError
 from rbl_fetch.events import EmitMode, emit, envelope
 from rbl_fetch.extract import ParsedExtract, parse_pdf
 from rbl_fetch.matching import match_types, normalize
+from rbl_fetch.registry_extract import ExtractOutcome, run_extracts
 from rbl_fetch.state import (
     Change,
     CompanyState,
@@ -152,6 +153,9 @@ def _process_company(
     state_dir: Path,
     run_id: str,
     tz: ZoneInfo,
+    *,
+    loaded: LoadedConfig,
+    skip_extracts: bool,
 ) -> tuple[dict[str, Any], int]:
     entry: dict[str, Any] = {
         "company_id": company.id,
@@ -233,15 +237,52 @@ def _process_company(
     entry["extract"] = ref.as_event(stored=stored, previous=previous_path)
     entry["licenses"] = [change.as_event() for change in changes]
     entry["unmatched"] = unmatched
-    entry["storage"] = []
-    entry["registry_extracts"] = []
     entry["missing_required"] = missing_required
+
+    today = datetime.now(tz).date()
+    records_by_type: dict[str, LicenceRecord] = {}
+    for record in records:
+        records_by_type.setdefault(record.license_type, record)
+    outcomes: list[ExtractOutcome] = []
+    if not skip_extracts:
+        outcomes = run_extracts(
+            loaded,
+            storage,
+            company,
+            licences,
+            records_by_type,
+            previous,
+            today=today,
+            tz=tz,
+        )
+    entry["registry_extracts"] = [outcome.event for outcome in outcomes]
+    entry["storage"] = [
+        {
+            "license_type": outcome.license_type,
+            "stored": outcome.stored,
+            "previous": outcome.previous,
+        }
+        for outcome in outcomes
+    ]
+    for outcome in outcomes:
+        entry["warnings"].extend(outcome.warnings)
+        if outcome.error is not None:
+            entry["errors"].append(outcome.error)
 
     state = previous or CompanyState(company_id=company.id, inn=company.inn, ogrn=company.ogrn)
     state.last_run_id = run_id
     state.licences = new_licences
+    touched_extracts = {outcome.license_type for outcome in outcomes}
+    preserved = [
+        item
+        for item in (previous.registry_extracts if previous else [])
+        if item.license_type not in touched_extracts
+    ]
+    state.registry_extracts = preserved + [
+        outcome.state for outcome in outcomes if outcome.state is not None
+    ]
     save_state(state_path(state_dir, company.id), state, ref, stored)
-    return entry, 0
+    return entry, 4 if any(outcome.error is not None for outcome in outcomes) else 0
 
 
 def run_fetch(
@@ -251,6 +292,7 @@ def run_fetch(
     events_dir: Path | None = None,
     emit_mode: EmitMode | None = None,
     dry_run: bool | None = None,
+    skip_extracts: bool = False,
 ) -> RunResult:
     config = loaded.config
     out = output_dir or config.run.output_dir
@@ -265,29 +307,52 @@ def run_fetch(
     storage = Storage(out, config.storage)
 
     if is_dry:
-        plan = [
-            {
-                "company_id": company.id,
-                "inn": company.inn,
-                "license_types": [
-                    licence.license_type for licence in resolve_types(config, company)
-                ],
-            }
-            for company in companies
-        ]
+        plan: list[dict[str, Any]] = []
+        for company in companies:
+            resolved = resolve_types(config, company)
+            plan.append(
+                {
+                    "company_id": company.id,
+                    "inn": company.inn,
+                    "license_types": [licence.license_type for licence in resolved],
+                    "registry_extracts": [
+                        {
+                            "license_type": licence.license_type,
+                            "form": licence.extract_form,
+                            "rd_id": next(iter(company.rd_ids(licence.license_type)), None),
+                        }
+                        for licence in resolved
+                        if licence.extract_enabled and not skip_extracts
+                    ],
+                }
+            )
         print(f"rbl-fetch: dry-run, {len(plan)} companies, output_dir={out}")
         for item in plan:
             print(f"  {item['company_id']} ({item['inn']}): {', '.join(item['license_types'])}")
+            for extract in item["registry_extracts"]:
+                print(
+                    f"    registry extract: {extract['license_type']} "
+                    f"form={extract['form']} rd_id={extract['rd_id'] or '—'}"
+                )
         return RunResult(event={"mode": "fetch", "dry_run": True, "plan": plan}, exit_code=0)
 
     entries: list[dict[str, Any]] = []
     bucket = {name: 0 for name in ("ok", "changed", "skipped", "failed")}
     refused = 0
+    partial = False
     with EgrulClient(config.egrul, config.run) as client:
         for index, company in enumerate(companies):
             licences = resolve_types(config, company)
             entry, code = _process_company(
-                storage, client, company, licences, state_dir, run_id, tz
+                storage,
+                client,
+                company,
+                licences,
+                state_dir,
+                run_id,
+                tz,
+                loaded=loaded,
+                skip_extracts=skip_extracts,
             )
             entries.append(entry)
             status = str(entry["status"])
@@ -299,6 +364,7 @@ def run_fetch(
                 bucket["skipped"] += 1
             else:
                 bucket["failed"] += 1
+            partial = partial or code == 4
             log.info("fetch.company", company_id=company.id, status=status)
             if code == 75:
                 refused = 75
@@ -335,12 +401,16 @@ def run_fetch(
     artifacts = [str(written)] if written else []
     if refused:
         return RunResult(event=event, exit_code=refused, artifacts=artifacts)
-    return RunResult(event=event, exit_code=_exit_code(bucket, len(companies)), artifacts=artifacts)
+    return RunResult(
+        event=event,
+        exit_code=_exit_code(bucket, len(companies), partial=partial),
+        artifacts=artifacts,
+    )
 
 
-def _exit_code(bucket: dict[str, int], total: int) -> int:
+def _exit_code(bucket: dict[str, int], total: int, *, partial: bool = False) -> int:
     if bucket["failed"] and bucket["failed"] == total:
         return 5
-    if bucket["failed"]:
+    if bucket["failed"] or partial:
         return 4
     return 0
