@@ -26,6 +26,7 @@ license_types:
     authority_any: ["Ространснадзор"]
     registry:
       adapter: rostrans_lookup
+      dataset_id: "rostrans-lic"
       extract: {{enabled: true, form: card}}
     types:
       prr_port:
@@ -44,6 +45,8 @@ def test_lookup_adapter_is_not_checked_without_an_error_code(tmp_path: Path) -> 
     event = result.event
     registry = event["registries"][0]
     assert registry["department"] == "rostrans"
+    assert registry["adapter"] == "rostrans_lookup"
+    assert registry["dataset_id"] == "rostrans-lic"
     assert registry["status"] == "ok"
     assert registry["errors"][0]["code"] == "reconcile_not_supported"
     assert registry["records"] == 0

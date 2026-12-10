@@ -71,13 +71,15 @@ uv run rbl-fetch reconcile --config config/local.yaml --offline
 make docker
 docker run --rm rbl-fetch:0.3.0 --version
 
+# конфиг файлом (раскладка single)
 docker run --rm \
   -v "$PWD/config:/config:ro" \
   -v "$PWD/out:/data" \
-  rbl-fetch:0.3.0 fetch --config /config/ --output /data
+  rbl-fetch:0.3.0 fetch --config /config/example.yaml --output /data
 
+# конфиг каталогом (раскладка split); каталог не должен содержать посторонних *.yaml
 docker run --rm \
-  -v "$PWD/config:/config:ro" \
+  -v "$PWD/config/split:/config:ro" \
   -v "$PWD/out:/data" \
   rbl-fetch:0.3.0 reconcile --config /config/
 ```

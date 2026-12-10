@@ -16,7 +16,7 @@ import structlog
 
 from rbl_fetch import __version__
 from rbl_fetch.config.loader import LoadedConfig
-from rbl_fetch.config.models import Company, QualifiedType, resolve_types
+from rbl_fetch.config.models import Company, QualifiedType, RegistryCfg, resolve_types
 from rbl_fetch.events import EmitMode, emit, envelope
 from rbl_fetch.matching import match_types, numbers_relation
 from rbl_fetch.registries import AdapterNotImplemented, build_adapter
@@ -112,12 +112,12 @@ def _verdict(
 def _registry_entry(
     department_id: str,
     prepared: PreparedRegistry,
-    adapter_cfg_adapter: str,
+    registry_cfg: RegistryCfg,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "department": department_id,
-        "adapter": adapter_cfg_adapter,
-        "dataset_id": None,
+        "adapter": registry_cfg.adapter,
+        "dataset_id": registry_cfg.dataset_id,
         "source": None,
         "status": "unavailable",
         "snapshot": None,
@@ -217,7 +217,7 @@ def _prepare_registries(
             prepared[department_id] = PreparedRegistry(
                 department_id, None, None, str(exc), "registry_error"
             )
-        entries.append(_registry_entry(department_id, prepared[department_id], registry.adapter))
+        entries.append(_registry_entry(department_id, prepared[department_id], registry))
     return prepared, entries
 
 
