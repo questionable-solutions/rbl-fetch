@@ -60,6 +60,7 @@ class PreparedRegistry:
     prepared: PreparedSource | None
     error: str | None = None
     error_code: str | None = None
+    soft: bool = False
 
 
 def _run_id() -> str:
@@ -127,6 +128,8 @@ def _registry_entry(
         payload["errors"].append(
             {"code": prepared.error_code or "unavailable", "message": prepared.error}
         )
+        if prepared.soft:
+            payload["status"] = "ok"
         return payload
     assert prepared.prepared is not None
     source = prepared.prepared.source
@@ -177,8 +180,23 @@ def _prepare_registries(
             max_age_h=registry.max_age_h,
         )
         try:
-            adapter = build_adapter(registry)
-            source = adapter.prepare(ctx)
+            adapter = build_adapter(
+                registry,
+                user_agent=cfg.run.user_agent,
+                timeout_s=cfg.reconcile.download_timeout_s,
+            )
+            if not getattr(adapter, "reconcile_supported", True):
+                prepared[department_id] = PreparedRegistry(
+                    department_id,
+                    None,
+                    None,
+                    f"адаптер {registry.adapter!r} умеет только выписки реестра",
+                    "reconcile_not_supported",
+                    soft=True,
+                )
+            else:
+                source = adapter.prepare(ctx)
+                prepared[department_id] = PreparedRegistry(department_id, adapter, source)
         except AdapterNotImplemented:
             prepared[department_id] = PreparedRegistry(
                 department_id,
@@ -199,8 +217,6 @@ def _prepare_registries(
             prepared[department_id] = PreparedRegistry(
                 department_id, None, None, str(exc), "registry_error"
             )
-        else:
-            prepared[department_id] = PreparedRegistry(department_id, adapter, source)
         entries.append(_registry_entry(department_id, prepared[department_id], registry.adapter))
     return prepared, entries
 
@@ -247,8 +263,12 @@ def _company_result(
             continue
         if registry.error is not None or registry.adapter is None:
             entry["verdict"] = "not_checked"
-            entry["notes"] = f"реестр недоступен: {registry.error}"
             verdicts.append("not_checked")
+            if registry.soft:
+                entry["notes"] = f"сверка не выполняется: {registry.error}"
+                rows.append(entry)
+                continue
+            entry["notes"] = f"реестр недоступен: {registry.error}"
             unavailable = True
             errors.append(
                 {
@@ -415,6 +435,17 @@ def run_reconcile(
                     if registry["errors"]
                     else "registry_unavailable",
                     "message": f"{registry['department']}: реестр недоступен",
+                }
+            )
+        if any(
+            str(error.get("code")) == "reconcile_not_supported"
+            for error in registry["errors"]
+        ):
+            warnings.append(
+                {
+                    "code": "reconcile_not_supported",
+                    "message": f"{registry['department']}: адаптер тянет только выписки, "
+                    "сверка по ведомству не выполняется",
                 }
             )
     for company in companies:

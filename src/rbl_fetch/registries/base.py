@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol
 
 Status = Literal["active", "suspended", "terminated", "unknown"]
+DocumentForm = Literal["card", "pdf"]
+PayloadKind = Literal["html", "json", "pdf"]
 
 
 class RegistryUnavailable(Exception):
@@ -72,10 +74,57 @@ class RegistryContext:
     max_age_h: int
 
 
+@dataclass(frozen=True)
+class ExtractRequest:
+    """One registry record to fetch: ``rdId`` from ``companies[].registry_refs`` (spec.md §8.3)."""
+
+    inn: str
+    license_type: str
+    department: str
+    type_id: str
+    rd_id: str | None
+    expected_erul: str | None = None
+    expected_number: str | None = None
+
+
+@dataclass(frozen=True)
+class ExtractDocument:
+    """Adapter output "as is"; the caller checks ownership and writes the artefact (§8.3)."""
+
+    document_form: DocumentForm
+    rd_id: str
+    erul: str | None
+    number: str | None
+    activity: str
+    authority: str
+    status_caption: str
+    status: Status
+    payload: bytes
+    payload_kind: PayloadKind
+    source: RegistrySource
+    series: str | None = None
+    works: list[str] = field(default_factory=list)
+    addresses: list[str] = field(default_factory=list)
+    license_date: str | None = None
+    valid_to: str | None = None
+    registry_version: str | None = None
+    published_at: str | None = None
+    company_inn: str | None = None
+    company_ogrn: str | None = None
+    company_name: str | None = None
+
+
 class RegistryAdapter(Protocol):
     adapter_id: str
     mode: Literal["snapshot", "lookup", "file"]
+    reconcile_supported: bool
 
     def prepare(self, ctx: RegistryContext) -> PreparedSource: ...
 
     def lookup(self, inn: str) -> list[RegistryRecord]: ...
+
+
+class ExtractAdapter(Protocol):
+    """A lookup adapter that can fetch a registry record by ``rdId`` (spec.md §8.3)."""
+
+    def extract(self, request: ExtractRequest) -> ExtractDocument: ...

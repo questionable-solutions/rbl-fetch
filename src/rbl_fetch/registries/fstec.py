@@ -46,6 +46,7 @@ def _now() -> str:
 class FstecSnapshotAdapter:
     adapter_id = "fstec_snapshot"
     mode: Literal["snapshot", "lookup", "file"] = "snapshot"
+    reconcile_supported = True
 
     def __init__(
         self,

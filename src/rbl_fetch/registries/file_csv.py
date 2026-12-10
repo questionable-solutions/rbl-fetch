@@ -19,10 +19,13 @@ from rbl_fetch.registries.base import (
 )
 
 DEFAULT_STATUS_MAP: dict[str, tuple[str, ...]] = {
-    "active": ("действ",),
-    "suspended": ("приостанов",),
     "terminated": ("прекращ", "недейств", "аннулир"),
+    "suspended": ("приостанов",),
+    "active": ("действ",),
 }
+# Most specific first: «Действие прекращено» and «Приостановлено действие лицензии» both contain
+# «действ», so a naive first-match would call them active.
+STATUS_PRIORITY = ("terminated", "suspended", "active")
 ISO_FIELDS = ("issued_at", "valid_to")
 
 
@@ -31,10 +34,8 @@ def normalize_status(value: str, mapping: dict[str, list[str]] | None) -> Status
     if not haystack:
         return "unknown"
     table = mapping or {key: list(values) for key, values in DEFAULT_STATUS_MAP.items()}
-    for status, needles in table.items():
-        if status in ("active", "suspended", "terminated") and any(
-            needle.lower() in haystack for needle in needles
-        ):
+    for status in STATUS_PRIORITY:
+        if any(needle.lower() in haystack for needle in table.get(status) or []):
             return status  # type: ignore[return-value]
     return "unknown"
 
@@ -52,6 +53,7 @@ def normalize_date(value: str) -> str | None:
 class FileCsvAdapter:
     adapter_id = "file_csv"
     mode: Literal["snapshot", "lookup", "file"] = "file"
+    reconcile_supported = True
 
     def __init__(
         self,
