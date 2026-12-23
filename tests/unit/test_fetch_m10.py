@@ -1,0 +1,204 @@
+"""End-to-end M10 fetch through the public API with local protocol doubles."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+import respx
+
+import rbl_fetch.pipeline as pipeline
+from rbl_fetch import fetch, reconcile
+from rbl_fetch.egrul import SearchRow
+from rbl_fetch.registries.rostrans import DEFAULT_URL
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+
+
+class FakeEgrulClient:
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        pass
+
+    def __enter__(self) -> FakeEgrulClient:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        pass
+
+    def search(self, inn: str) -> SearchRow:
+        return SearchRow(inn=inn, ogrn="", name="ПАО «Тест»", token="row")
+
+    def download(self, row: SearchRow) -> bytes:
+        return (FIXTURES / "egrul_extract_synthetic.pdf").read_bytes()
+
+
+def _config(tmp_path: Path) -> Path:
+    path = tmp_path / "rbl.yaml"
+    path.write_text(
+        f"""version: 2
+run:
+  output_dir: {tmp_path}
+  user_agent: "rbl-fetch tests (+test@example.com)"
+events:
+  path: {tmp_path}/_events
+  schema_version: 3
+companies:
+  - id: company-a
+    name: 'ПАО «Тест»'
+    inn: "2540000000"
+    license_types: [rostrans.prr_port]
+    registry_refs:
+      - {{license_type: rostrans.prr_port, rd_id: "1100000000"}}
+license_types:
+  rostrans:
+    title: "Ространснадзор"
+    authority_any: ["Ространснадзор"]
+    registry:
+      adapter: rostrans_lookup
+      extract: {{enabled: true, form: card}}
+    types:
+      prr_port:
+        title: "ПРР"
+        activity_all: ["погрузочно-разгрузочная деятельность"]
+""",
+        encoding="utf-8",
+    )
+    return path
+
+
+@respx.mock
+def test_fetch_stores_one_egrul_and_registry_card_idempotently(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pipeline, "EgrulClient", FakeEgrulClient)
+    card = (FIXTURES / "rostrans_card_example.html").read_text(encoding="utf-8")
+    card = card.replace("0000000000", "2540000000")
+    route = respx.get(f"{DEFAULT_URL}?rdId=1100000000").respond(content=card.encode())
+    config = _config(tmp_path)
+
+    first = fetch(config, emit_mode="file")
+    second = fetch(config, emit_mode="file")
+
+    assert first.exit_code == 0
+    assert second.exit_code == 0
+    assert first.event["schema_version"] == 3
+    assert first.event["companies"][0]["registry_extracts"][0]["status"] == "active"
+    assert second.event["companies"][0]["extract"]["stored"] is False
+    assert second.event["companies"][0]["registry_extracts"][0]["stored"] is False
+    assert route.call_count == 2
+
+    egrul = list((tmp_path / "company-a").glob("*.pdf"))
+    cards = list((tmp_path / "company-a").glob("rostrans/prr_port/*/*.card.json"))
+    html = list((tmp_path / "company-a").glob("rostrans/prr_port/*/*.card.html"))
+    assert len(egrul) == len(cards) == len(html) == 1
+    pointer = json.loads((tmp_path / "company-a" / "current.json").read_text(encoding="utf-8"))
+    assert pointer["kind"] == "egrul"
+    assert pointer["schema_version"] == 2
+
+    state = json.loads((tmp_path / "_state" / "company-a.json").read_text(encoding="utf-8"))
+    assert state["schema_version"] == 3
+    assert state["registry_extracts"][0]["status"] == "active"
+    assert (tmp_path / "_manifests" / f"{first.event['run_id']}.json").is_file()
+
+    reconciled = reconcile(config, emit_mode="file")
+    licence = reconciled.event["companies"][0]["licenses"][0]
+    assert licence["registry"]["status"] == "active"
+    assert licence["verdict"] == "registry_only"
+    assert route.call_count == 2
+
+
+@respx.mock
+def test_no_extracts_preserves_registry_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pipeline, "EgrulClient", FakeEgrulClient)
+    card = (FIXTURES / "rostrans_card_example.html").read_text(encoding="utf-8")
+    route = respx.get(f"{DEFAULT_URL}?rdId=1100000000").respond(
+        content=card.replace("0000000000", "2540000000").encode()
+    )
+    config = _config(tmp_path)
+    fetch(config, emit_mode="file")
+    calls = route.call_count
+
+    result = fetch(config, emit_mode="file", include_extracts=False)
+
+    assert route.call_count == calls
+    assert result.event["companies"][0]["registry_extracts"] == []
+    stored = json.loads((tmp_path / "_state" / "company-a.json").read_text(encoding="utf-8"))
+    assert len(stored["registry_extracts"]) == 1
+
+
+def test_pdf_extract_stores_document_and_card(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pipeline, "EgrulClient", FakeEgrulClient)
+    config = _config(tmp_path)
+    pdf_dir = tmp_path / "incoming"
+    pdf_dir.mkdir()
+    (pdf_dir / "2540000000_rostrans_prr_port.pdf").write_bytes(b"%PDF-1.7 registry")
+    (pdf_dir / "2540000000_rostrans_prr_port_old.pdf").write_bytes(b"%PDF-1.7 old")
+    config.write_text(
+        config.read_text(encoding="utf-8").replace("form: card}", f"form: pdf, path: {pdf_dir}}}"),
+        encoding="utf-8",
+    )
+
+    result = fetch(config, emit_mode="file")
+
+    entry = result.event["companies"][0]["registry_extracts"][0]
+    assert entry["document_form"] == "pdf"
+    assert entry["stored"] is True
+    assert list((tmp_path / "company-a").glob("rostrans/prr_port/*/*.card.json"))
+    assert not list((tmp_path / "company-a").glob("rostrans/prr_port/*/*.card.html"))
+
+
+def test_missing_rd_id_is_partial_and_does_not_create_card(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pipeline, "EgrulClient", FakeEgrulClient)
+    config = _config(tmp_path)
+    config.write_text(
+        config.read_text(encoding="utf-8").replace(
+            '    registry_refs:\n      - {license_type: rostrans.prr_port, rd_id: "1100000000"}\n',
+            "",
+        ),
+        encoding="utf-8",
+    )
+
+    result = fetch(config, emit_mode="file")
+
+    assert result.exit_code == 4
+    company = result.event["companies"][0]
+    assert company["status"] == "partial"
+    assert company["registry_extracts"][0]["reason"] == "rd_id_missing"
+    assert not list((tmp_path / "company-a").glob("rostrans/prr_port/*/*.card.json"))
+
+
+@respx.mock
+def test_extract_mismatch_keeps_previous_card(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pipeline, "EgrulClient", FakeEgrulClient)
+    card = (FIXTURES / "rostrans_card_example.html").read_text(encoding="utf-8")
+    card = card.replace("0000000000", "2540000000")
+    respx.get(f"{DEFAULT_URL}?rdId=1100000000").mock(
+        side_effect=[
+            httpx.Response(200, content=card.encode()),
+            httpx.Response(
+                200,
+                content=card.replace("Л000-00000-00/00000000", "Л999-99999-99/99999999").encode(),
+            ),
+        ]
+    )
+    config = _config(tmp_path)
+    fetch(config, emit_mode="file")
+
+    result = fetch(config, emit_mode="file")
+
+    assert result.exit_code == 4
+    entry = result.event["companies"][0]["registry_extracts"][0]
+    assert entry["reason"] == "extract_mismatch"
+    cards = list((tmp_path / "company-a").glob("rostrans/prr_port/*/*.card.json"))
+    assert len(cards) == 1
+    assert "Л000-00000-00/00000000" in cards[0].read_text(encoding="utf-8")

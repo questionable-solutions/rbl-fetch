@@ -11,10 +11,9 @@ from pathlib import Path
 import structlog
 
 from rbl_fetch import __version__
-from rbl_fetch.config import ConfigError, LoadedConfig, apply_filters, load_config
+from rbl_fetch.api import fetch, reconcile
+from rbl_fetch.config import ConfigError, load_config
 from rbl_fetch.config.loader import canonical_payload
-from rbl_fetch.pipeline import run_fetch
-from rbl_fetch.reconcile import run_reconcile
 
 EXIT_OK = 0
 EXIT_CONFIG = 2
@@ -85,6 +84,9 @@ def build_parser() -> argparse.ArgumentParser:
     fetch.add_argument(
         "--dry-run", action="store_true", default=None, help="resolve and report, write nothing"
     )
+    fetch.add_argument(
+        "--no-extracts", action="store_true", help="skip departmental registry extracts"
+    )
 
     reconcile = sub.add_parser(
         "reconcile",
@@ -136,24 +138,6 @@ def _configure_logging(level: str) -> None:
     )
 
 
-def _load(args: argparse.Namespace) -> LoadedConfig:
-    loaded = load_config(args.config)
-    filters = {
-        "companies": getattr(args, "company", None),
-        "departments": getattr(args, "department", None),
-        "license_types": getattr(args, "license_type", None),
-    }
-    if any(filters.values()):
-        loaded = LoadedConfig(
-            config=apply_filters(loaded.config, **filters),
-            files=loaded.files,
-            sha256=loaded.sha256,
-            root=loaded.root,
-            layout=loaded.layout,
-        )
-    return loaded
-
-
 def _validate(args: argparse.Namespace) -> int:
     loaded = load_config(args.config)
     if args.format == "json":
@@ -181,19 +165,25 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "validate-config":
             return _validate(args)
-        loaded = _load(args)
         if args.command == "fetch":
-            fetch_result = run_fetch(
-                loaded,
+            fetch_result = fetch(
+                args.config,
+                companies=args.company,
+                departments=args.department,
+                license_types=args.license_type,
                 output_dir=Path(args.output) if args.output else None,
                 events_dir=Path(args.events) if args.events else None,
                 emit_mode=args.emit,
                 dry_run=args.dry_run,
+                include_extracts=not args.no_extracts,
             )
             return fetch_result.exit_code
         if args.command == "reconcile":
-            reconcile_result = run_reconcile(
-                loaded,
+            reconcile_result = reconcile(
+                args.config,
+                companies=args.company,
+                departments=args.department,
+                license_types=args.license_type,
                 emit_mode=args.emit,
                 offline=args.offline,
                 refresh=args.refresh,

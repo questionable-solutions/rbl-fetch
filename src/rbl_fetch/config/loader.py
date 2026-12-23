@@ -207,10 +207,17 @@ def _resolve_paths(data: dict[str, Any], base: Path) -> None:
     if isinstance(license_types, dict):
         for department in license_types.values():
             registry = department.get("registry") if isinstance(department, dict) else None
-            if isinstance(registry, dict) and registry.get("path") is not None:
+            if not isinstance(registry, dict):
+                continue
+            if registry.get("path") is not None:
                 value = Path(str(registry["path"])).expanduser()
                 if not value.is_absolute():
                     registry["path"] = base / value
+            extract = registry.get("extract")
+            if isinstance(extract, dict) and extract.get("path") is not None:
+                value = Path(str(extract["path"])).expanduser()
+                if not value.is_absolute():
+                    extract["path"] = base / value
 
 
 def _canonical(config: Config) -> dict[str, Any]:
@@ -220,6 +227,9 @@ def _canonical(config: Config) -> dict[str, Any]:
         item = company.model_dump(mode="json")
         item["departments"] = []
         item["license_types"] = sorted(set(company_type_refs(company, config.license_types)))
+        item["registry_refs"] = sorted(
+            item["registry_refs"], key=lambda ref: (ref["license_type"], ref["rd_id"])
+        )
         companies.append(item)
     payload["companies"] = sorted(companies, key=lambda item: item["id"])
     for department in payload["license_types"].values():

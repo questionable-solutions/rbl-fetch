@@ -1,7 +1,7 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "run_id": "20261209T013000Z-7f3a1c",
-  "tool": { "name": "rbl-fetch", "version": "0.2.0" },
+  "tool": { "name": "rbl-fetch", "version": "0.3.0" },
   "mode": "fetch",
   "started_at": "2026-12-09T01:30:00+10:00",
   "finished_at": "2026-12-09T01:31:12+10:00",
@@ -19,14 +19,14 @@
       "ogrn": "1022500000000",
       "status": "changed",
       "extract": {
-        "path": "company-a/fstec/tzki/2026/2540000000_EGRUL_2026-12-09_ЮЭ9965-26-274449277.pdf",
+        "path": "company-a/2540000000_EGRUL_2026-12-09_ЮЭ9965-26-274449277.pdf",
         "sha256": "9b2f6c1e4d8a0f3b5c7e9d1a2b4c6e8f0a1b3c5d7e9f1a2b3c4d5e6f708192a3",
         "bytes": 428508,
         "pages": 10,
         "number": "ЮЭ9965-26-274449277",
         "date": "2026-12-09",
         "stored": true,
-        "previous": "company-a/fstec/tzki/2026/archive/2540000000_EGRUL_2026-12-08_ЮЭ9965-26-274448901.pdf"
+        "previous": "company-a/archive/2540000000_EGRUL_2026-12-08_ЮЭ9965-26-274448901.pdf"
       },
       "licenses": [
         {
@@ -73,6 +73,26 @@
           "department": null
         }
       ],
+      "storage": [
+        {"license_type": "rostrans.prr_port", "stored": true, "previous": null}
+      ],
+      "registry_extracts": [
+        {
+          "license_type": "rostrans.prr_port",
+          "document_form": "card",
+          "rd_id": "1100000000",
+          "erul": "Л000-00000-00/00000000",
+          "status": "active",
+          "status_caption": "Действует",
+          "registry_version": "7.0",
+          "change": "appeared",
+          "path": "company-a/rostrans/prr_port/2026/2540000000_rostrans_prr_port_2026-12-09.card.json",
+          "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+          "stored": true,
+          "previous": null,
+          "stale": false
+        }
+      ],
       "errors": []
     },
     {
@@ -81,7 +101,7 @@
       "ogrn": "1022500000001",
       "status": "no_changes",
       "extract": {
-        "path": "fit/rostrans/auto/2026/2540000001_EGRUL_2026-12-05_ЮЭ9965-26-274400113.pdf",
+        "path": "fit/2540000001_EGRUL_2026-12-05_ЮЭ9965-26-274400113.pdf",
         "sha256": "6f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0",
         "bytes": 312640,
         "pages": 7,
@@ -92,6 +112,8 @@
       },
       "licenses": [],
       "unmatched": [],
+      "storage": [],
+      "registry_extracts": [],
       "errors": []
     }
   ]

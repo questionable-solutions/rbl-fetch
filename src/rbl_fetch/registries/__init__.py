@@ -6,6 +6,7 @@ from rbl_fetch.config.models import RegistryCfg
 from rbl_fetch.registries.base import RegistryAdapter
 from rbl_fetch.registries.file_csv import FileCsvAdapter
 from rbl_fetch.registries.fstec import FstecSnapshotAdapter
+from rbl_fetch.registries.rostrans import RostransLookupAdapter
 
 FSTEC_DEFAULT_URL = (
     "https://reestr.fstec.ru/?option=com_rajax&module=rfiles&method=download"
@@ -35,5 +36,9 @@ def build_adapter(cfg: RegistryCfg) -> RegistryAdapter:
             cfg.dataset_id,
             status_map=cfg.status_map,
             activity_separator=cfg.activity_separator,
+        )
+    if cfg.adapter == "rostrans_lookup":
+        return RostransLookupAdapter(
+            cfg.url, status_map=cfg.status_map, dataset_id=cfg.dataset_id
         )
     raise AdapterNotImplemented(cfg.adapter)

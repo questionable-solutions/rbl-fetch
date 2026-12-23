@@ -1,17 +1,18 @@
-"""Extract storage: one current PDF per type directory plus ``archive/`` (spec.md §7.1)."""
+"""Current document pointers, archives and EGRUL/registry layouts."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import os
-import shutil
 import time
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
+from typing import Any
 
-from rbl_fetch.config.models import QualifiedType, StorageCfg
+from rbl_fetch.config.models import Company, QualifiedType, StorageCfg
+from rbl_fetch.documents import DocumentStore, build_document_store
 
 CURRENT_NAME = "current.json"
 ARCHIVE_DIR = "archive"
@@ -47,19 +48,37 @@ class Storage:
     def __init__(self, output_dir: Path, cfg: StorageCfg) -> None:
         self.output_dir = output_dir
         self.cfg = cfg
+        self.document_store: DocumentStore = build_document_store(output_dir, cfg)
 
-    # -- layout ---------------------------------------------------------
     def directory(self, company_id: str, inn: str, licence: QualifiedType, year: int) -> Path:
+        return self.output_dir / self._render(
+            self.cfg.layout, company_id, inn, year, licence=licence
+        )
+
+    def egrul_directory(self, company: Company, when: datetime) -> Path:
+        return self.output_dir / self._render(
+            self.cfg.egrul_layout, company.id, company.inn, when.year, when=when
+        )
+
+    def _render(
+        self,
+        layout: str,
+        company_id: str,
+        inn: str,
+        year: int,
+        *,
+        licence: QualifiedType | None = None,
+        when: datetime | None = None,
+    ) -> str:
         values = {
             "company_id": company_id,
-            "department": licence.department,
-            "license_type": licence.type_id,
+            "department": licence.department if licence else "",
+            "license_type": licence.type_id if licence else "",
             "year": str(year),
-            "extract_date": date.today().isoformat(),
+            "extract_date": (when.date() if when else date.today()).isoformat(),
             "inn": inn,
         }
-        rendered = self.cfg.layout.format(**values)
-        return self.output_dir / rendered
+        return layout.format(**values)
 
     def relative(self, path: Path) -> str:
         try:
@@ -67,56 +86,84 @@ class Storage:
         except ValueError:
             return path.as_posix()
 
-    # -- current pointer ------------------------------------------------
+    def document_path(self, path: Path) -> str:
+        return self.document_store.locate(self.relative(path))
+
     def current(self, directory: Path) -> ExtractRef | None:
-        pointer = directory / CURRENT_NAME
-        if pointer.is_file():
+        payload = self._read_pointer(directory)
+        if payload is not None:
             try:
-                payload = json.loads(pointer.read_text(encoding="utf-8"))
-                extract = payload["extract"]
-                candidate = self.output_dir / str(extract["path"])
-                if candidate.is_file():
-                    return ExtractRef(
-                        path=str(extract["path"]),
-                        sha256=str(extract["sha256"]),
-                        bytes=int(extract.get("bytes", candidate.stat().st_size)),
-                        pages=extract.get("pages"),
-                        number=extract.get("number"),
-                        date=str(extract.get("date", "")),
-                    )
-            except (OSError, ValueError, KeyError):
+                ref = self._ref_from_payload(payload["extract"])
+                if self.document_store.exists(ref.path):
+                    return ref
+            except (OSError, ValueError, KeyError, TypeError):
                 pass
-        recovered = self._recover(directory)
-        return recovered
+        return self._recover(directory)
+
+    def _read_pointer(self, directory: Path) -> dict[str, Any] | None:
+        pointer = directory / CURRENT_NAME
+        if not pointer.is_file():
+            return None
+        try:
+            payload = json.loads(pointer.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return payload if isinstance(payload, dict) else None
+
+    def _ref_from_payload(self, payload: Any) -> ExtractRef:
+        if not isinstance(payload, dict):
+            raise TypeError("extract must be an object")
+        return ExtractRef(
+            path=str(payload["path"]),
+            sha256=str(payload["sha256"]),
+            bytes=int(payload.get("bytes", 0)),
+            pages=payload.get("pages"),
+            number=payload.get("number"),
+            date=str(payload.get("date", "")),
+        )
+
+    def _current_documents(
+        self, directory: Path, payload: dict[str, Any] | None, primary: ExtractRef
+    ) -> list[ExtractRef]:
+        if payload is None:
+            return [primary]
+        raw = payload.get("documents")
+        if not isinstance(raw, list):
+            return [primary]
+        try:
+            return [self._ref_from_payload(item) for item in raw]
+        except (KeyError, TypeError, ValueError):
+            return [primary]
 
     def _recover(self, directory: Path) -> ExtractRef | None:
-        if not directory.is_dir():
-            return None
-        candidates = [item for item in directory.glob("*.pdf") if item.is_file()]
+        relative = self.relative(directory)
+        parent = self.document_store.locate(relative)
+        candidates = [
+            item
+            for item in self.document_store.list(relative)
+            if item.location.rsplit("/", 1)[0] == parent
+            and (item.location.endswith(".pdf") or item.location.endswith(".card.json"))
+        ]
         if not candidates:
             return None
         newest = max(
             candidates,
-            key=lambda item: (self._date_from_name(item.name), item.stat().st_mtime),
+            key=lambda item: (self._date_from_name(item.location), item.modified_at),
         )
-        payload = newest.read_bytes()
-        date = (
-            self._date_from_name(newest.name)
-            or datetime.fromtimestamp(newest.stat().st_mtime).date().isoformat()
-        )
+        payload = self.document_store.read(newest.location)
+        modified = datetime.fromtimestamp(newest.modified_at)
         return ExtractRef(
-            path=self.relative(newest),
+            path=newest.location,
             sha256=sha256_bytes(payload),
             bytes=len(payload),
             pages=None,
-            number=self._number_from_name(newest.name),
-            date=date,
+            number=self._number_from_name(newest.location),
+            date=self._date_from_name(newest.location) or modified.date().isoformat(),
         )
 
     @staticmethod
     def _date_from_name(name: str) -> str:
-        parts = name.split("_")
-        for part in parts:
+        for part in name.split("_"):
             try:
                 datetime.strptime(part, "%Y-%m-%d")
             except ValueError:
@@ -126,60 +173,86 @@ class Storage:
 
     @staticmethod
     def _number_from_name(name: str) -> str | None:
-        stem = name.removesuffix(".pdf")
+        stem = name.removesuffix(".pdf").removesuffix(".card.json")
         return stem.split("_")[-1] or None
 
-    def _write_pointer(
-        self, directory: Path, ref: ExtractRef, licence: QualifiedType, company_id: str
-    ) -> None:
-        payload = {
-            "schema_version": 1,
-            "company_id": company_id,
-            "department": licence.department,
-            "license_type": licence.license_type,
-            "extract": {
-                "path": ref.path,
-                "sha256": ref.sha256,
-                "bytes": ref.bytes,
-                "pages": ref.pages,
-                "number": ref.number,
-                "date": ref.date,
-            },
-            "updated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-        }
-        self._atomic_rename_payload(
-            directory / CURRENT_NAME,
-            json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"),
-        )
-
-    # -- storing --------------------------------------------------------
     def store(
         self,
         directory: Path,
         payload: bytes,
         ref: ExtractRef,
-        licence: QualifiedType,
+        licence: QualifiedType | None,
         company_id: str,
         *,
         changed: bool,
     ) -> tuple[bool, str | None]:
-        """Store the extract if needed; return ``(stored, previous_relative_path)``."""
+        """Store one document; retained as the simple EGRUL/public API."""
+        return self.store_documents(
+            directory, {ref.path: payload}, ref, licence, company_id, changed=changed
+        )
+
+    def store_documents(
+        self,
+        directory: Path,
+        documents: dict[str, bytes],
+        ref: ExtractRef,
+        licence: QualifiedType | None,
+        company_id: str,
+        *,
+        changed: bool,
+    ) -> tuple[bool, str | None]:
+        """Store a document set and switch its local current pointer atomically."""
+        pointer = self._read_pointer(directory)
         current = self.current(directory)
         if current is not None and current.sha256 == ref.sha256:
             return False, None
         if current is not None and not changed and self.cfg.keep == "current":
             return False, None
         directory.mkdir(parents=True, exist_ok=True)
-        target = self.output_dir / ref.path
-        # Archive first: the new extract often has the very same file name
-        # (same INN, date and extract number), so writing before archiving
-        # would move the fresh bytes into archive/ and leave a dangling pointer.
         previous: str | None = None
         if current is not None and self.cfg.keep == "current":
-            previous = self._archive(directory, current)
-        self._atomic_rename_payload(target, payload)
-        self._write_pointer(directory, ref, licence, company_id)
+            previous = self._archive(
+                directory, self._current_documents(directory, pointer, current), current.path
+            )
+        for location, payload in documents.items():
+            self.document_store.write(location, payload)
+        self._write_pointer(directory, documents, ref, licence, company_id)
         return True, previous
+
+    def _write_pointer(
+        self,
+        directory: Path,
+        documents: dict[str, bytes],
+        ref: ExtractRef,
+        licence: QualifiedType | None,
+        company_id: str,
+    ) -> None:
+        payload: dict[str, Any] = {
+            "schema_version": 2,
+            "kind": "registry" if licence else "egrul",
+            "company_id": company_id,
+            "extract": ref.as_event(stored=True, previous=None),
+            "documents": [
+                {
+                    "path": location,
+                    "sha256": sha256_bytes(payload),
+                    "bytes": len(payload),
+                    "pages": None,
+                    "number": ref.number,
+                    "date": ref.date,
+                }
+                for location, payload in documents.items()
+            ],
+            "updated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        }
+        if licence is not None:
+            payload.update({"department": licence.department, "license_type": licence.license_type})
+        payload["extract"].pop("stored")
+        payload["extract"].pop("previous")
+        self._atomic_rename_payload(
+            directory / CURRENT_NAME,
+            json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"),
+        )
 
     def _atomic_rename_payload(self, target: Path, payload: bytes) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -190,25 +263,32 @@ class Storage:
             os.fsync(handle.fileno())
         os.replace(part, target)
 
-    def _archive(self, directory: Path, current: ExtractRef) -> str | None:
-        source = self.output_dir / current.path
-        if not source.is_file():
-            return None
+    def _archive(self, directory: Path, current: list[ExtractRef], primary_path: str) -> str | None:
         archive_dir = directory / ARCHIVE_DIR
         archive_dir.mkdir(parents=True, exist_ok=True)
-        destination = archive_dir / source.name
-        if destination.exists():
-            destination = archive_dir / f"{source.stem}_{int(time.time())}.pdf"
-        shutil.move(str(source), str(destination))
-        return self.relative(destination)
+        primary_previous: str | None = None
+        for ref in current:
+            if not self.document_store.exists(ref.path):
+                continue
+            name = Path(ref.path).name
+            destination = self.document_path(archive_dir / name)
+            if self.document_store.exists(destination):
+                source = Path(ref.path)
+                destination = self.document_path(
+                    archive_dir / f"{source.stem}_{int(time.time())}{source.suffix}"
+                )
+            self.document_store.move(ref.path, destination)
+            if ref.path == primary_path:
+                primary_previous = destination
+        return primary_previous
 
     def prune_archive(self, retention_days: int) -> int:
         deadline = time.time() - retention_days * 86_400
         removed = 0
-        for path in self.output_dir.rglob(f"{ARCHIVE_DIR}/*.pdf"):
+        for document in self.document_store.list():
             try:
-                if path.stat().st_mtime < deadline:
-                    path.unlink()
+                if f"/{ARCHIVE_DIR}/" in document.location and document.modified_at < deadline:
+                    self.document_store.delete(document.location)
                     removed += 1
             except OSError:
                 continue

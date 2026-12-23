@@ -126,3 +126,25 @@ def test_layout_without_department_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(ConfigError) as excinfo:
         load_config(config)
     assert "layout" in str(excinfo.value)
+
+
+def test_s3_document_storage_config(tmp_path: Path) -> None:
+    content = MINIMAL.replace(
+        "events:",
+        "storage:\n  kind: s3\n  s3:\n    bucket: licenses\n    prefix: rbl\nevents:",
+    )
+    config = _write(tmp_path / "s3.yaml", content)
+
+    loaded = load_config(config)
+
+    assert loaded.config.storage.kind == "s3"
+    assert loaded.config.storage.s3 is not None
+    assert loaded.config.storage.s3.bucket == "licenses"
+
+
+def test_s3_bucket_is_required(tmp_path: Path) -> None:
+    content = MINIMAL.replace("events:", "storage:\n  kind: s3\nevents:")
+    config = _write(tmp_path / "bad-s3.yaml", content)
+
+    with pytest.raises(ConfigError, match="storage.s3"):
+        load_config(config)
