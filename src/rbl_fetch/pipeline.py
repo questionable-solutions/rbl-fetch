@@ -8,6 +8,7 @@ import random
 import re
 import secrets
 import time
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -18,7 +19,16 @@ import structlog
 
 from rbl_fetch import __version__
 from rbl_fetch.config.loader import LoadedConfig
-from rbl_fetch.config.models import Company, Config, QualifiedType, resolve_types
+from rbl_fetch.config.models import (
+    Company,
+    Config,
+    EgrulCfg,
+    QualifiedType,
+    RegistryExtractCfg,
+    RunCfg,
+    StorageCfg,
+    resolve_types,
+)
 from rbl_fetch.egrul import CaptchaRequired, EgrulClient, EgrulError
 from rbl_fetch.events import EmitMode, emit, envelope
 from rbl_fetch.extract import ParsedExtract, parse_pdf
@@ -46,6 +56,18 @@ class RunResult:
     event: dict[str, Any]
     exit_code: int
     artifacts: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class FetchSettings:
+    output_dir: Path
+    events_dir: Path
+    emit_mode: EmitMode
+    dry_run: bool
+    run: RunCfg
+    egrul: EgrulCfg
+    storage: StorageCfg
+    extract: RegistryExtractCfg | None = None
 
 
 def _run_id() -> str:
@@ -148,19 +170,23 @@ def _store_egrul(
 def _process_company(
     config: Config,
     storage: Storage,
-    client: EgrulClient,
+    client: EgrulClient | None,
     company: Company,
     licences: list[QualifiedType],
+    settings: FetchSettings,
     state_dir: Path,
     run_id: str,
     tz: ZoneInfo,
+    *,
+    include_egrul: bool,
     include_extracts: bool,
+    rd_id: str | None,
 ) -> tuple[dict[str, Any], int]:
     entry: dict[str, Any] = {
         "company_id": company.id,
         "inn": company.inn,
         "ogrn": company.ogrn,
-        "status": "fetch_failed",
+        "status": "fetch_failed" if include_egrul else "no_changes",
         "extract": None,
         "licenses": [],
         "unmatched": [],
@@ -168,75 +194,88 @@ def _process_company(
         "storage": [],
         "errors": [],
     }
-    try:
-        row = client.search(company.inn)
-    except CaptchaRequired:
-        entry["status"] = "captcha_required"
-        return entry, 75
-    except EgrulError as exc:
-        entry["errors"].append({"code": "search_failed", "message": str(exc)})
-        return entry, 0
-    if row is None:
-        entry["status"] = "not_found"
-        return entry, 0
-
-    try:
-        payload = client.download(row)
-    except CaptchaRequired:
-        entry["status"] = "captcha_required"
-        return entry, 75
-    except EgrulError as exc:
-        entry["errors"].append({"code": "fetch_failed", "message": str(exc)})
-        return entry, 0
-
-    try:
-        parsed = parse_pdf(payload)
-        text = parsed.text
-    except Exception as exc:
-        entry["status"] = "parse_failed"
-        entry["errors"].append({"code": "parse_failed", "message": str(exc)})
-        return entry, 0
-
-    records, unmatched = _match(parsed, licences)
-    matched_types = {record.license_type for record in records}
-    now = timestamp(str(tz))
     previous = load_state(state_path(state_dir, company.id))
-    changes, new_licences = diff(
-        previous,
-        records,
-        run_id=run_id,
-        now=now,
-        scope={licence.license_type for licence in licences},
-    )
-
-    number, pages = _extract_meta(text)
-    changed = any(change.change != "unchanged" for change in changes)
-    ref, stored, previous_path = _store_egrul(storage, company, payload, number, pages, changed, tz)
-
-    entry["status"] = _status_of(changes, previous is not None)
-    missing_required = [
-        licence.license_type
-        for licence in licences
-        if licence.required and licence.license_type not in matched_types
-    ]
-    if missing_required:
-        entry["status"] = "missing_required"
-    entry["extract"] = ref.as_event(stored=stored, previous=previous_path)
-    entry["licenses"] = [change.as_event() for change in changes]
-    entry["unmatched"] = unmatched
-    entry["missing_required"] = missing_required
-
     state = previous or CompanyState(company_id=company.id, inn=company.inn, ogrn=company.ogrn)
-    state.last_run_id = run_id
-    state.licences = new_licences
+
+    if include_egrul:
+        assert client is not None
+        try:
+            row = client.search(company.inn)
+        except CaptchaRequired:
+            entry["status"] = "captcha_required"
+            return entry, 75
+        except EgrulError as exc:
+            entry["errors"].append({"code": "search_failed", "message": str(exc)})
+            return entry, 0
+        if row is None:
+            entry["status"] = "not_found"
+            return entry, 0
+
+        try:
+            payload = client.download(row)
+        except CaptchaRequired:
+            entry["status"] = "captcha_required"
+            return entry, 75
+        except EgrulError as exc:
+            entry["errors"].append({"code": "fetch_failed", "message": str(exc)})
+            return entry, 0
+
+        try:
+            parsed = parse_pdf(payload)
+            text = parsed.text
+        except Exception as exc:
+            entry["status"] = "parse_failed"
+            entry["errors"].append({"code": "parse_failed", "message": str(exc)})
+            return entry, 0
+
+        records, unmatched = _match(parsed, licences)
+        matched_types = {record.license_type for record in records}
+        changes, new_licences = diff(
+            previous,
+            records,
+            run_id=run_id,
+            now=timestamp(str(tz)),
+            scope={licence.license_type for licence in licences},
+        )
+        number, pages = _extract_meta(text)
+        changed = any(change.change != "unchanged" for change in changes)
+        ref, stored, previous_path = _store_egrul(
+            storage, company, payload, number, pages, changed, tz
+        )
+        has_baseline = previous is not None and previous.last_extract is not None
+        entry["status"] = _status_of(changes, has_baseline)
+        missing_required = [
+            licence.license_type
+            for licence in licences
+            if licence.required and licence.license_type not in matched_types
+        ]
+        if missing_required:
+            entry["status"] = "missing_required"
+        entry["extract"] = ref.as_event(stored=stored, previous=previous_path)
+        entry["licenses"] = [change.as_event() for change in changes]
+        entry["unmatched"] = unmatched
+        entry["missing_required"] = missing_required
+        state.last_run_id = run_id
+        state.last_extract = ref
+        state.stored = stored
+        state.licences = new_licences
+
+    extracted = None
     if include_extracts:
         extracted = fetch_registry_extracts(
-            config, storage, company, licences, previous, config.run, datetime.now(tz)
+            config,
+            storage,
+            company,
+            licences,
+            previous,
+            settings.run,
+            datetime.now(tz),
+            rd_id=rd_id,
+            extract=settings.extract,
+            required=not include_egrul,
         )
         entry["registry_extracts"] = extracted.entries
         entry["errors"].extend(extracted.errors)
-        if extracted.errors:
-            entry["status"] = "partial"
         entry["_warnings"] = extracted.warnings
         entry["storage"] = [
             {
@@ -246,20 +285,21 @@ def _process_company(
             }
             for item in extracted.entries
         ]
-        completed = {item.license_type for item in extracted.stored}
+        completed = {(item.license_type, item.rd_id) for item in extracted.stored}
         state.registry_extracts = [
             item
-            for item in (previous.registry_extracts if previous else [])
-            if item.license_type not in completed
+            for item in state.registry_extracts
+            if (item.license_type, item.rd_id) not in completed
         ] + extracted.stored
-    elif previous:
-        state.registry_extracts = previous.registry_extracts
-    save_state(
-        state_path(state_dir, company.id),
-        state,
-        ref or ExtractRef(path="", sha256="", bytes=0, pages=None, number=None, date=""),
-        stored,
-    )
+        if extracted.errors:
+            entry["status"] = "partial"
+        elif not include_egrul and any(
+            item["change"] in ("appeared", "changed") for item in extracted.entries
+        ):
+            entry["status"] = "changed"
+
+    if include_egrul or (extracted is not None and extracted.stored):
+        save_state(state_path(state_dir, company.id), state)
     return entry, 0
 
 
@@ -288,27 +328,26 @@ def _write_manifest(output_dir: Path, event: dict[str, Any]) -> Path:
 
 def run_fetch(
     loaded: LoadedConfig,
+    settings: FetchSettings,
     *,
-    output_dir: Path | None = None,
-    events_dir: Path | None = None,
-    emit_mode: EmitMode | None = None,
-    dry_run: bool | None = None,
+    operation: str,
+    include_egrul: bool = True,
     include_extracts: bool = True,
+    rd_id: str | None = None,
 ) -> RunResult:
+    if not include_egrul and not include_extracts:
+        raise ValueError("a fetch operation must include EGRUL or registry extracts")
     config = loaded.config
-    out = output_dir or config.run.output_dir
-    events = events_dir or config.events.path
-    mode: EmitMode = emit_mode or config.run.emit
-    is_dry = config.run.dry_run if dry_run is None else dry_run
+    run = settings.run
+    out = settings.output_dir
     run_id = _run_id()
-    started = timestamp(config.run.timezone)
-    tz = ZoneInfo(config.run.timezone)
+    started = timestamp(run.timezone)
+    tz = ZoneInfo(run.timezone)
     companies = [company for company in config.companies if company.enabled]
     state_dir = out / "_state"
-    storage = Storage(out, config.storage)
 
-    if is_dry:
-        plan = [
+    if settings.dry_run:
+        plan: list[dict[str, Any]] = [
             {
                 "company_id": company.id,
                 "inn": company.inn,
@@ -318,25 +357,52 @@ def run_fetch(
                 "registry_extracts": [
                     licence.license_type
                     for licence in resolve_types(config, company)
-                    if config.license_types[licence.department].registry.extract.enabled
-                ],
+                    if include_extracts
+                    and (
+                        settings.extract is not None
+                        or config.license_types[licence.department].registry.extract.enabled
+                    )
+                ]
+                if include_extracts
+                else [],
+                "rd_id": rd_id,
             }
             for company in companies
         ]
+        event = {
+            "mode": "fetch",
+            "operation": operation,
+            "dry_run": True,
+            "output_dir": str(out),
+            "plan": plan,
+        }
         print(f"rbl-fetch: dry-run, {len(plan)} companies, output_dir={out}")
         for item in plan:
             print(f"  {item['company_id']} ({item['inn']}): {', '.join(item['license_types'])}")
-        return RunResult(event={"mode": "fetch", "dry_run": True, "plan": plan}, exit_code=0)
+        return RunResult(event=event, exit_code=0)
 
+    storage = Storage(out, settings.storage)
     entries: list[dict[str, Any]] = []
     warnings: list[dict[str, str]] = []
     bucket = {name: 0 for name in ("ok", "changed", "skipped", "failed", "partial")}
     refused = 0
-    with EgrulClient(config.egrul, config.run) as client:
+    with ExitStack() as stack:
+        client = stack.enter_context(EgrulClient(settings.egrul, run)) if include_egrul else None
         for index, company in enumerate(companies):
             licences = resolve_types(config, company)
             entry, code = _process_company(
-                config, storage, client, company, licences, state_dir, run_id, tz, include_extracts
+                config,
+                storage,
+                client,
+                company,
+                licences,
+                settings,
+                state_dir,
+                run_id,
+                tz,
+                include_egrul=include_egrul,
+                include_extracts=include_extracts,
+                rd_id=rd_id,
             )
             warnings.extend(entry.pop("_warnings", []))
             entries.append(entry)
@@ -355,23 +421,23 @@ def run_fetch(
             if code == 75:
                 refused = 75
                 break
-            if index + 1 < len(companies):
+            if include_egrul and index + 1 < len(companies):
                 time.sleep(
-                    config.run.rate_limit.min_interval_s
-                    + random.uniform(0, config.run.rate_limit.jitter_s)
+                    run.rate_limit.min_interval_s + random.uniform(0, run.rate_limit.jitter_s)
                 )
 
-    storage.prune_archive(config.run.retention_days)
+    storage.prune_archive(run.retention_days)
     event = envelope(
         run_id=run_id,
         version=__version__,
         mode="fetch",
         started_at=started,
-        finished_at=timestamp(config.run.timezone),
+        finished_at=timestamp(run.timezone),
         loaded=loaded,
     )
     event.update(
         {
+            "operation": operation,
             "totals": {
                 "companies": len(companies),
                 "ok": bucket["ok"],
@@ -384,9 +450,15 @@ def run_fetch(
             "warnings": warnings,
         }
     )
-    written = emit(event, mode="fetch", events_dir=events, emit_mode=mode, stdout=True)
+    written = emit(
+        event,
+        mode="fetch",
+        events_dir=settings.events_dir,
+        emit_mode=settings.emit_mode,
+        stdout=True,
+    )
     artifacts = [str(written)] if written else []
-    if config.storage.write_manifest:
+    if settings.storage.write_manifest:
         artifacts.append(str(_write_manifest(out, event)))
     if refused:
         return RunResult(event=event, exit_code=refused, artifacts=artifacts)

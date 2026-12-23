@@ -5,8 +5,9 @@ from typing import Any
 
 import pytest
 
-import rbl_fetch.api as api
+import rbl_fetch.client as client_module
 from rbl_fetch import (
+    RblClient,
     RunStatus,
     fetch_all,
     fetch_company,
@@ -15,8 +16,9 @@ from rbl_fetch import (
     reconcile_type,
 )
 from rbl_fetch.config import LoadedConfig
-from rbl_fetch.pipeline import RunResult
-from rbl_fetch.reconcile import ReconcileResult
+from rbl_fetch.config.models import S3Cfg, StorageCfg
+from rbl_fetch.pipeline import FetchSettings, RunResult
+from rbl_fetch.reconcile import ReconcileResult, ReconcileSettings
 from rbl_fetch.results import RetryLaterError, RunFailedError
 
 CONFIG = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
@@ -25,26 +27,39 @@ CONFIG = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
 def capture_fetch(monkeypatch: pytest.MonkeyPatch, exit_code: int = 0) -> dict[str, Any]:
     captured: dict[str, Any] = {}
 
-    def fake(loaded: LoadedConfig, **kwargs: Any) -> RunResult:
+    def fake(loaded: LoadedConfig, settings: FetchSettings, **kwargs: Any) -> RunResult:
         captured["loaded"] = loaded
+        captured["settings"] = settings
         captured.update(kwargs)
-        return RunResult({"run_id": "fetch-1", "totals": {"companies": 1}}, exit_code, ["event"])
+        operation = str(kwargs["operation"])
+        return RunResult(
+            {"run_id": "fetch-1", "operation": operation, "totals": {"companies": 1}},
+            exit_code,
+            ["event"],
+        )
 
-    monkeypatch.setattr(api, "run_fetch", fake)
+    monkeypatch.setattr(client_module, "run_fetch", fake)
     return captured
 
 
 def capture_reconcile(monkeypatch: pytest.MonkeyPatch, exit_code: int = 0) -> dict[str, Any]:
     captured: dict[str, Any] = {}
 
-    def fake(loaded: LoadedConfig, **kwargs: Any) -> ReconcileResult:
+    def fake(loaded: LoadedConfig, settings: ReconcileSettings, **kwargs: Any) -> ReconcileResult:
         captured["loaded"] = loaded
+        captured["settings"] = settings
         captured.update(kwargs)
         return ReconcileResult(
-            {"run_id": "reconcile-1", "totals": {"companies": 1}}, exit_code, ["report"]
+            {
+                "run_id": "reconcile-1",
+                "operation": str(kwargs["operation"]),
+                "totals": {"companies": 1},
+            },
+            exit_code,
+            ["report"],
         )
 
-    monkeypatch.setattr(api, "run_reconcile", fake)
+    monkeypatch.setattr(client_module, "run_reconcile", fake)
     return captured
 
 
@@ -58,6 +73,7 @@ def test_fetch_all_uses_the_full_config(monkeypatch: pytest.MonkeyPatch) -> None
     assert result.status is RunStatus.SUCCESS
     assert result.summary == {
         "run_id": "fetch-1",
+        "operation": "fetch_all",
         "status": "success",
         "totals": {"companies": 1},
         "artifacts": ["event"],
@@ -71,6 +87,17 @@ def test_fetch_company_limits_scope(monkeypatch: pytest.MonkeyPatch) -> None:
     fetch_company(CONFIG, "company-a")
 
     assert [item.id for item in captured["loaded"].config.companies] == ["company-a"]
+
+
+def test_client_reuses_loaded_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured = capture_fetch(monkeypatch)
+    client = RblClient.from_config(CONFIG)
+
+    client.fetch_company("company-a")
+    client.fetch_all()
+
+    assert len(captured["loaded"].config.companies) == 2
+    assert captured["operation"] == "fetch_all"
 
 
 def test_reconcile_department_limits_scope(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -100,6 +127,68 @@ def test_reconcile_company_optionally_limits_type(monkeypatch: pytest.MonkeyPatc
 
     company = captured["loaded"].config.companies[0]
     assert company.license_types == ["fstec.tzki"]
+
+
+def test_operation_overrides_are_resolved_per_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured = capture_fetch(monkeypatch)
+    client = RblClient.from_config(CONFIG)
+    output_dir = Path("/tmp/one-off")
+    storage = StorageCfg(kind="s3", s3=S3Cfg(bucket="one-off-documents"))
+
+    client.fetch_egrul(
+        "company-a",
+        output_dir=output_dir,
+        storage=storage,
+        egrul_layout="custom/{company_id}",
+        dry_run=True,
+    )
+    first = captured["settings"]
+    assert first.output_dir == output_dir
+    assert first.storage.egrul_layout == "custom/{company_id}"
+    assert first.storage.kind == "s3"
+    assert first.storage.s3 == S3Cfg(bucket="one-off-documents")
+    assert first.dry_run is True
+
+    client.fetch_all()
+
+    second = captured["settings"]
+    assert second.output_dir == Path("/data")
+    assert second.storage.egrul_layout == "{company_id}"
+    assert second.dry_run is False
+
+
+def test_reconcile_overrides_control_state_cache_and_reports(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured = capture_reconcile(monkeypatch)
+    client = RblClient.from_config(CONFIG)
+
+    client.reconcile_license(
+        "company-a",
+        "rostrans.prr_port",
+        output_dir=Path("/tmp/state"),
+        cache_dir=Path("/tmp/cache"),
+        report_dir=Path("/tmp/reports"),
+        events_dir=Path("/tmp/events"),
+        offline=False,
+        refresh=True,
+        fail_on_mismatch=True,
+        lag_grace_days=20,
+        download_timeout_s=30,
+        snapshot_max_bytes=2_000_000,
+    )
+
+    settings = captured["settings"]
+    assert settings.output_dir == Path("/tmp/state")
+    assert settings.cache_dir == Path("/tmp/cache")
+    assert settings.report_dir == Path("/tmp/reports")
+    assert settings.events_dir == Path("/tmp/events")
+    assert settings.offline is False
+    assert settings.refresh is True
+    assert settings.fail_on_mismatch is True
+    assert settings.reconcile.lag_grace_days == 20
+    assert settings.reconcile.download_timeout_s == 30
+    assert settings.reconcile.snapshot_max_bytes == 2_000_000
 
 
 @pytest.mark.parametrize(

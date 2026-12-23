@@ -14,7 +14,8 @@
 
 - общий DAG `rbl_fetch` с последовательным получением всех компаний;
 - `build_department_dag()` для ведомственной сверки;
-- задачи, возвращающие `OperationResult.summary` в XCom.
+- TaskFlow-задачу `fetch_registry_extract` для одной карточки без ЕГРЮЛ;
+- задачи, возвращающие `OperationResult.summary` с `run_id`, `operation`, статусом и artifacts в XCom.
 
 Скопируйте файл в DAG-каталог. Путь к конфигу общего DAG задаётся переменной `RBL_FETCH_CONFIG`.
 
@@ -43,7 +44,7 @@ rbl_reconcile_fstec
     └── company-a
 ```
 
-Фабрика читает конфиг при построении DAG. Группа создаётся для каждого типа ведомства, задача — для каждой подписанной включённой компании. Можно переопределить `dag_id`, расписание, дату начала, retries, задержку, timeout и теги.
+Фабрика читает конфиг при построении DAG. Группа создаётся для каждого типа ведомства, задача — для каждой подписанной включённой компании. Во время выполнения задача создаёт `RblClient` и вызывает атомарный `reconcile_license`. Можно переопределить `dag_id`, расписание, дату начала, retries, задержку, timeout и теги.
 
 `max_active_tasks=1` предотвращает конкуренцию за кэш и залп запросов к ведомствам. Общий fetch использует две попытки с паузой 45 минут, сверка — одну повторную попытку через 20 минут. `RETRY_LATER` и `FAILED` превращаются в исключения Airflow; `PARTIAL` и `MISMATCHES` остаются завершёнными задачами.
 
@@ -51,19 +52,18 @@ rbl_reconcile_fstec
 
 ```python
 from airflow.decorators import task
-import rbl_fetch
+from rbl_fetch import RblClient
 
 
 @task
 def reconcile_company_a() -> dict:
-    result = rbl_fetch.reconcile_company(
-        "/srv/rbl/config",
-        "company-a",
-        license_type="fstec.tzki",
-    )
+    rbl = RblClient.from_config("/srv/rbl/config")
+    result = rbl.reconcile_license("company-a", "fstec.tzki")
     result.raise_for_failure()
     return result.summary
 ```
+
+Готовая задача одиночной выписки принимает `config_path`, `company`, `license_type` и необязательный `rd_id`. Она не создаёт EGRUL-запросов. Для собственной передачи `output_dir` и других override используйте ручную задачу и соответствующий метод клиента.
 
 Расписания fetch и reconcile независимы. Если сверка должна использовать только что полученное состояние, установите её позже или добавьте собственную явную cross-DAG зависимость.
 

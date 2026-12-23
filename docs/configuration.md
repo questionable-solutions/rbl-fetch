@@ -1,14 +1,18 @@
 # Конфигурация
 
-## Формат и раскладки
+## Формат и раскладки {: #formats }
 
 YAML в UTF-8 с корневым `version: 2`. Схема строгая: неизвестные ключи, дубликаты и несуществующие ссылки являются ошибками.
 
-`--config` и все Python-операции принимают:
+`--config`, `RblClient.from_config` и функции совместимости принимают:
 
 - **single** — один YAML со всеми разделами;
 - **split** — каталог с `rbl.yaml` и `run.yaml`, `companies.yaml`, `license_types.yaml` и другими файлами разделов;
 - **convention** — каталог без корня, где разделы распознаются по именам файлов.
+
+Методы уже созданного `RblClient` конфиг не принимают: они получают идентификаторы работы и
+необязательные переопределения. Аргумент вызова имеет приоритет над YAML, `None` наследует
+значение. См. [Операции](operations.md#overrides).
 
 В single разделы можно вынести через `include`:
 
@@ -46,16 +50,14 @@ run: {}
 | `user_agent` | — | Строка с контактом для внешних сервисов |
 | `rate_limit.min_interval_s` | 3.0 | Минимум 2 секунды между компаниями |
 | `rate_limit.jitter_s` | 2.0 | Случайная добавка |
-| `rate_limit.max_companies_per_run` | 200 | 1–1000 |
 | `retries.attempts` | 3 | 1–5 |
 | `retries.backoff_s` | 2.0 | Начальная пауза |
 | `retries.max_backoff_s` | 30.0 | Верхний предел паузы |
 | `timeouts.connect_s` | 10 | 1–60 |
 | `timeouts.read_s` | 60 | 5–300 |
-| `captcha_policy` | `pause_and_exit` | Капча не обходится |
 | `retention_days` | 730 | Срок архива, минимум 30 дней |
 
-`run.signature` предусматривает внешний верификатор УКЭП: `verify`, `verifier`, `command`, `require_valid`. ГОСТ-подпись самим Python-пакетом не проверяется; `sha256` вычисляется всегда.
+Капча останавливает прогон и не обходится. ГОСТ-подпись самим Python-пакетом не проверяется; `sha256` вычисляется всегда.
 
 ## `egrul`, `events`, `reconcile`
 
@@ -65,9 +67,9 @@ run: {}
 
 - `path` — локальный каталог;
 - `format: json`;
-- `schema_version: 3`;
-- `emit_to_stdout`;
-- `include_unchanged`.
+- `schema_version: 3`.
+
+Выводом управляют `run.emit` и `reconcile.emit` либо аргумент `emit_mode` конкретной операции.
 
 `reconcile`:
 
@@ -76,12 +78,10 @@ run: {}
 | `cache_dir` | `<output_dir>/_registries` | Локальный кэш снапшотов |
 | `report_dir` | `<output_dir>/_reconcile` | JSON/CSV для людей |
 | `lag_grace_days` | 10 | Окно ожидания передачи в ЕГРЮЛ |
-| `snapshot_max_age_h` | 36 | Допустимый возраст снапшота |
 | `snapshot_max_bytes` | 314572800 | Лимит скачивания |
 | `download_timeout_s` | 600 | Таймаут снапшота |
 | `offline` | `false` | Только кэш |
 | `fail_on_mismatch` | `false` | Превратить расхождения в `FAILED` |
-| `include_unchanged` | `true` | Включать `match` в отчёт |
 | `emit` | `both` | `stdout`, `file`, `both` |
 
 Все пути могут быть абсолютными или относительными к каталогу конфига.
@@ -108,6 +108,9 @@ companies:
 - `license_types` принимает полные id `<department>.<type>`.
 - Дубликаты после раскрытия запрещены.
 - `registry_refs` связывает выбранный тип с `rdId`; дубликаты ссылки запрещены.
+- Одна ссылка выбирается атомарной операцией автоматически. При нескольких ссылках одного типа
+  `fetch_registry_extract` и точечная lookup-сверка требуют явный `rd_id`; документы разделяются
+  по каталогам `refs/<rd_id>`.
 
 Переименование id ведомства, типа или компании меняет идентичность путей и состояния и требует осознанной миграции.
 
@@ -169,12 +172,14 @@ registry:
     enabled: true
     form: auto
     path: ./incoming
-    refresh_h: 24
-    max_age_h: 72
 ```
 
 - `card` — только карточка через поддерживающий lookup-адаптер;
 - `pdf` — только локальный PDF, `path` обязателен;
 - `auto` — карточка, затем PDF fallback.
+
+`enabled` управляет включением выписки в составной `fetch_company`/`fetch_all`. Явный
+`fetch_registry_extract` запрашивает выбранную выписку даже при `enabled: false`; `form` и
+`extract_path` можно переопределить аргументами вызова.
 
 PDF ищется как `<path>/<inn>_<department>_<license_type>*.pdf`. При нескольких совпадениях выбирается самый свежий и добавляется предупреждение. Существование входных файлов проверяется при прогоне, а не при чтении YAML.

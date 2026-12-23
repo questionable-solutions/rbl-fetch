@@ -8,11 +8,10 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from airflow.sdk import dag, task, task_group
+    from airflow.sdk import DAG, dag, task, task_group
 except ImportError:
     from airflow.decorators import dag, task, task_group
-
-from airflow.models.dag import DAG
+    from airflow.models.dag import DAG
 
 import rbl_fetch
 
@@ -27,7 +26,7 @@ def _summary(result: rbl_fetch.OperationResult) -> dict[str, Any]:
 @task(execution_timeout=timedelta(minutes=30), retries=2, retry_delay=timedelta(minutes=45))
 def fetch_all(config_path: str) -> dict[str, Any]:
     """Fetch all enabled companies sequentially in one EGRUL run."""
-    return _summary(rbl_fetch.fetch_all(config_path))
+    return _summary(rbl_fetch.RblClient.from_config(config_path).fetch_all())
 
 
 @task
@@ -38,10 +37,26 @@ def reconcile_company(
 ) -> dict[str, Any]:
     """Reconcile one company and licence type."""
     return _summary(
-        rbl_fetch.reconcile_company(
-            config_path,
+        rbl_fetch.RblClient.from_config(config_path).reconcile_license(
             company,
-            license_type=license_type,
+            license_type,
+        )
+    )
+
+
+@task
+def fetch_registry_extract(
+    config_path: str,
+    company: str,
+    license_type: str,
+    rd_id: str | None = None,
+) -> dict[str, Any]:
+    """Fetch one registry document without requesting EGRUL."""
+    return _summary(
+        rbl_fetch.RblClient.from_config(config_path).fetch_registry_extract(
+            company,
+            license_type,
+            rd_id=rd_id,
         )
     )
 
