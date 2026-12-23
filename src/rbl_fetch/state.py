@@ -13,7 +13,7 @@ from typing import Any
 from rbl_fetch.matching import normalize
 from rbl_fetch.storage import ExtractRef
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 @dataclass(frozen=True)
@@ -81,6 +81,46 @@ class StoredLicence:
 
 
 @dataclass
+class StoredRegistryExtract:
+    license_type: str
+    department: str
+    document_form: str
+    rd_id: str
+    erul: str | None
+    number: str | None
+    issued_at: str | None
+    valid_to: str | None
+    status: str
+    status_caption: str
+    registry_version: str | None
+    extract: ExtractRef
+    fetched_at: str
+    published_at: str | None
+    payload_sha256: str = ""
+    stale: bool = False
+
+    def as_state(self) -> dict[str, Any]:
+        return {
+            "license_type": self.license_type,
+            "department": self.department,
+            "document_form": self.document_form,
+            "rd_id": self.rd_id,
+            "erul": self.erul,
+            "number": self.number,
+            "issued_at": self.issued_at,
+            "valid_to": self.valid_to,
+            "status": self.status,
+            "status_caption": self.status_caption,
+            "registry_version": self.registry_version,
+            "extract": self.extract.as_event(stored=self.extract.bytes > 0, previous=None),
+            "fetched_at": self.fetched_at,
+            "published_at": self.published_at,
+            "payload_sha256": self.payload_sha256,
+            "stale": self.stale,
+        }
+
+
+@dataclass
 class CompanyState:
     company_id: str
     inn: str
@@ -89,10 +129,15 @@ class CompanyState:
     last_extract: ExtractRef | None = None
     stored: bool = False
     licences: list[StoredLicence] = field(default_factory=list)
+    registry_extracts: list[StoredRegistryExtract] = field(default_factory=list)
 
     @property
     def by_type(self) -> dict[str, StoredLicence]:
         return {item.license_type: item for item in self.licences}
+
+    @property
+    def registry_by_type(self) -> dict[str, StoredRegistryExtract]:
+        return {item.license_type: item for item in self.registry_extracts}
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -105,6 +150,7 @@ class CompanyState:
             if self.last_extract
             else None,
             "licenses": [item.as_state() for item in self.licences],
+            "registry_extracts": [item.as_state() for item in self.registry_extracts],
         }
 
 
@@ -147,7 +193,7 @@ def load_state(path: Path) -> CompanyState | None:
     if not path.is_file():
         return None
     payload = json.loads(path.read_text(encoding="utf-8"))
-    if payload.get("schema_version") != SCHEMA_VERSION:
+    if payload.get("schema_version") not in (2, SCHEMA_VERSION):
         raise ValueError(f"unsupported state schema: {payload.get('schema_version')!r}")
     licences = [
         StoredLicence(
@@ -165,6 +211,27 @@ def load_state(path: Path) -> CompanyState | None:
         )
         for item in payload.get("licenses", [])
     ]
+    registry_extracts = [
+        StoredRegistryExtract(
+            license_type=item["license_type"],
+            department=item.get("department", item["license_type"].split(".")[0]),
+            document_form=item["document_form"],
+            rd_id=item.get("rd_id", ""),
+            erul=item.get("erul"),
+            number=item.get("number"),
+            issued_at=item.get("issued_at"),
+            valid_to=item.get("valid_to"),
+            status=item.get("status", "unknown"),
+            status_caption=item.get("status_caption", ""),
+            registry_version=item.get("registry_version"),
+            extract=_parse_extract(item["extract"]) or ExtractRef("", "", 0, None, None, ""),
+            fetched_at=item.get("fetched_at", ""),
+            published_at=item.get("published_at"),
+            payload_sha256=item.get("payload_sha256", ""),
+            stale=bool(item.get("stale", False)),
+        )
+        for item in payload.get("registry_extracts", [])
+    ]
     return CompanyState(
         company_id=payload["company_id"],
         inn=payload.get("inn", ""),
@@ -173,6 +240,7 @@ def load_state(path: Path) -> CompanyState | None:
         last_extract=_parse_extract(payload.get("last_extract")),
         stored=bool(payload.get("last_extract", {}).get("stored", True)),
         licences=licences,
+        registry_extracts=registry_extracts,
     )
 
 

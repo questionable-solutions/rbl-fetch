@@ -26,9 +26,17 @@ from rbl_fetch.registries.base import (
     RegistryContext,
     RegistryRecord,
     RegistrySchemaMismatch,
+    RegistrySource,
     RegistryUnavailable,
 )
-from rbl_fetch.state import CompanyState, StoredLicence, load_state, state_path, timestamp
+from rbl_fetch.state import (
+    CompanyState,
+    StoredLicence,
+    StoredRegistryExtract,
+    load_state,
+    state_path,
+    timestamp,
+)
 
 log = structlog.get_logger()
 
@@ -163,7 +171,7 @@ def _prepare_registries(
     for department_id in departments:
         department = cfg.license_types[department_id]
         registry = department.registry
-        if registry.adapter == "none":
+        if registry.adapter in ("none", "rostrans_lookup"):
             continue
         ctx = RegistryContext(
             inn_scope=inn_scope,
@@ -205,6 +213,28 @@ def _prepare_registries(
     return prepared, entries
 
 
+def _record_from_extract(extract: StoredRegistryExtract) -> RegistryRecord:
+    return RegistryRecord(
+        inn="",
+        ogrn=None,
+        number=extract.number,
+        registry_number=extract.erul,
+        activity=[],
+        status=extract.status,  # type: ignore[arg-type]
+        issued_at=extract.issued_at,
+        valid_to=extract.valid_to,
+        authority=None,
+        source=RegistrySource(
+            dataset_id=None,
+            url=None,
+            published_at=extract.published_at,
+            fetched_at=extract.fetched_at,
+            sha256=extract.payload_sha256 or extract.extract.sha256,
+            bytes=extract.extract.bytes,
+        ),
+    )
+
+
 def _company_result(
     company: Company,
     licences: list[QualifiedType],
@@ -240,8 +270,34 @@ def _company_result(
                 "from_state_run_id": state.last_run_id if state else None,
             }
         registry = prepared.get(licence.department)
+        stored_extract = state.registry_by_type.get(licence.license_type) if state else None
+        if registry is None and stored_extract is not None and state is not None:
+            record = _record_from_extract(stored_extract)
+            stored_verdict, stored_relation, stored_note = _verdict(
+                [record], egrul_licence, grace_days=licence.lag_grace_days
+            )
+            entry.update(
+                {
+                    "verdict": stored_verdict,
+                    "numbers_relation": stored_relation,
+                    "notes": stored_note,
+                }
+            )
+            entry["registry"] = {
+                "number": record.number,
+                "registry_number": record.registry_number,
+                "status": record.status,
+                "issued_at": record.issued_at,
+                "valid_to": record.valid_to,
+                "activity": None,
+                "authority": None,
+                "source": record.source.as_event(),
+            }
+            verdicts.append(stored_verdict)
+            rows.append(entry)
+            continue
         if registry is None:
-            entry["notes"] = "адаптер реестра не настроен (registry.adapter: none)"
+            entry["notes"] = "адаптер реестра не настроен или требует сохранённую карточку"
             verdicts.append("not_checked")
             rows.append(entry)
             continue

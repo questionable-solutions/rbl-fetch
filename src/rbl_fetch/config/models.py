@@ -27,6 +27,7 @@ AdapterName = Literal[
     "fsb_doc_files",
     "roszdrav_xml",
     "rostrans_file",
+    "rostrans_lookup",
 ]
 
 
@@ -79,31 +80,49 @@ class EgrulCfg(Section):
     poll_timeout_s: float = Field(default=60.0, ge=5.0, le=180.0)
 
 
+class S3Cfg(Section):
+    bucket: str = Field(min_length=3)
+    prefix: str = ""
+    endpoint_url: str | None = None
+    region_name: str | None = None
+
+
 class StorageCfg(Section):
-    kind: Literal["filesystem"] = "filesystem"
+    kind: Literal["filesystem", "s3"] = "filesystem"
+    s3: S3Cfg | None = None
+    egrul_layout: str = "{company_id}"
     layout: str = "{company_id}/{department}/{license_type}/{year}"
     keep: Literal["current", "all"] = "current"
     write_manifest: bool = True
 
     @model_validator(mode="after")
     def _check_layout(self) -> StorageCfg:
-        if self.layout.startswith("/") or ".." in self.layout.split("/"):
-            raise ValueError("layout must be relative and free of '..'")
+        for field_name, layout in (("layout", self.layout), ("egrul_layout", self.egrul_layout)):
+            if layout.startswith("/") or ".." in layout.split("/"):
+                raise ValueError(f"{field_name} must be relative and free of '..'")
+            names = set(PLACEHOLDERS.findall(layout))
+            unknown = names - KNOWN_PLACEHOLDERS
+            if unknown:
+                raise ValueError(f"unknown {field_name} placeholders: {sorted(unknown)}")
+            if "company_id" not in names:
+                raise ValueError(f"{field_name} must contain {{company_id}}")
         names = set(PLACEHOLDERS.findall(self.layout))
-        unknown = names - KNOWN_PLACEHOLDERS
-        if unknown:
-            raise ValueError(f"unknown layout placeholders: {sorted(unknown)}")
         if "license_type" in names and "department" not in names:
             raise ValueError("layout with {license_type} requires {department}")
-        if "company_id" not in names:
-            raise ValueError("layout must contain {company_id}")
+        egrul_names = set(PLACEHOLDERS.findall(self.egrul_layout))
+        if egrul_names & {"department", "license_type"}:
+            raise ValueError("egrul_layout cannot contain department or license_type")
+        if self.kind == "s3" and self.s3 is None:
+            raise ValueError("storage.s3 is required for kind: s3")
+        if self.kind == "filesystem" and self.s3 is not None:
+            raise ValueError("storage.s3 is only valid for kind: s3")
         return self
 
 
 class EventsCfg(Section):
     path: Path
     format: Literal["json"] = "json"
-    schema_version: Literal[2] = 2
+    schema_version: Literal[3] = 3
     emit_to_stdout: bool = True
     include_unchanged: bool = False
 
@@ -121,6 +140,14 @@ class ReconcileCfg(Section):
     emit: Literal["stdout", "file", "both"] = "both"
 
 
+class RegistryExtractCfg(Section):
+    enabled: bool = False
+    form: Literal["auto", "card", "pdf"] = "auto"
+    path: Path | None = None
+    refresh_h: int = Field(default=24, ge=1, le=168)
+    max_age_h: int = Field(default=72, ge=1, le=8760)
+
+
 class RegistryCfg(Section):
     adapter: AdapterName = "none"
     dataset_id: str | None = None
@@ -135,6 +162,7 @@ class RegistryCfg(Section):
     refresh_h: int = Field(default=24, ge=1, le=168)
     max_age_h: int = Field(default=48, ge=1, le=8760)
     max_bytes: int | None = Field(default=None, ge=1_000_000)
+    extract: RegistryExtractCfg = RegistryExtractCfg()
 
     @model_validator(mode="after")
     def _check_required_inputs(self) -> RegistryCfg:
@@ -150,6 +178,14 @@ class RegistryCfg(Section):
             and self.adapter != "fstec_snapshot"
         ):
             raise ValueError(f"registry.url is required for {self.adapter}")
+        if self.extract.enabled and self.extract.form == "pdf" and self.extract.path is None:
+            raise ValueError("registry.extract.path is required for form: pdf")
+        if (
+            self.extract.enabled
+            and self.extract.form == "card"
+            and self.adapter != "rostrans_lookup"
+        ):
+            raise ValueError("config_extract_unsupported: this adapter cannot return cards")
         return self
 
 
@@ -188,6 +224,11 @@ class Department(Section):
         return self
 
 
+class RegistryRef(Section):
+    license_type: str
+    rd_id: str = Field(min_length=1)
+
+
 class Company(Section):
     id: str = Field(pattern=SLUG)
     name: str = Field(min_length=2)
@@ -197,6 +238,7 @@ class Company(Section):
     license_types: list[str] = Field(default_factory=list)
     enabled: bool = True
     tags: list[str] = Field(default_factory=list)
+    registry_refs: list[RegistryRef] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _check_inn(self) -> Company:
@@ -247,6 +289,20 @@ class Config(Section):
             refs = company_type_refs(company, self.license_types)
             if len(refs) != len(set(refs)):
                 raise ValueError(f"{company.id}: duplicate licence types after expansion")
+            seen_rd_ids: set[tuple[str, str]] = set()
+            for registry_ref in company.registry_refs:
+                if registry_ref.license_type not in refs:
+                    raise ValueError(
+                        f"{company.id}: registry ref for unselected type "
+                        f"{registry_ref.license_type!r}"
+                    )
+                key = (registry_ref.license_type, registry_ref.rd_id)
+                if key in seen_rd_ids:
+                    raise ValueError(
+                        f"config_duplicate_registry_ref: {registry_ref.license_type}/"
+                        f"{registry_ref.rd_id}"
+                    )
+                seen_rd_ids.add(key)
         return self
 
 

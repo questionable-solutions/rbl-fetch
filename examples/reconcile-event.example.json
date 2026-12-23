@@ -1,7 +1,7 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "run_id": "20261209T010000Z-2c9e44",
-  "tool": { "name": "rbl-fetch", "version": "0.2.0" },
+  "tool": { "name": "rbl-fetch", "version": "0.3.0" },
   "mode": "reconcile",
   "started_at": "2026-12-09T01:00:00+10:00",
   "finished_at": "2026-12-09T01:00:48+10:00",

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Literal, Protocol, runtime_checkable
 
 Status = Literal["active", "suspended", "terminated", "unknown"]
 
@@ -72,6 +72,43 @@ class RegistryContext:
     max_age_h: int
 
 
+@dataclass(frozen=True)
+class ExtractRequest:
+    inn: str
+    license_type: str
+    rd_id: str | None
+    expected_erul: str | None = None
+    expected_number: str | None = None
+    company_name: str = ""
+    ogrn: str | None = None
+    user_agent: str = "rbl-fetch"
+    timeout_s: float = 60.0
+
+
+@dataclass(frozen=True)
+class ExtractDocument:
+    document_form: Literal["card", "pdf"]
+    inn: str
+    ogrn: str | None
+    rd_id: str
+    erul: str | None
+    series: str | None
+    number: str | None
+    activity: str
+    works: list[str]
+    addresses: list[str]
+    authority: str
+    issued_at: str | None
+    valid_to: str | None
+    status_caption: str
+    status: Status
+    registry_version: str | None
+    published_at: str | None
+    payload: bytes
+    payload_kind: Literal["html", "json", "pdf"]
+    source: RegistrySource
+
+
 class RegistryAdapter(Protocol):
     adapter_id: str
     mode: Literal["snapshot", "lookup", "file"]
@@ -79,3 +116,8 @@ class RegistryAdapter(Protocol):
     def prepare(self, ctx: RegistryContext) -> PreparedSource: ...
 
     def lookup(self, inn: str) -> list[RegistryRecord]: ...
+
+
+@runtime_checkable
+class RegistryExtractAdapter(Protocol):
+    def extract(self, req: ExtractRequest) -> ExtractDocument: ...

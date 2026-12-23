@@ -1,7 +1,5 @@
-.PHONY: setup lock build test lint fmt check docker run-example run-reconcile clean
+.PHONY: setup lock build test lint fmt check run-example run-reconcile clean
 
-IMAGE ?= rbl-fetch
-TAG ?= 0.2.0
 PYTEST ?= uv run pytest
 
 # Gates expected by the agent hypervisor: setup must work on a cold checkout and be idempotent.
@@ -11,7 +9,8 @@ setup:
 lock:
 	uv lock
 
-build: docker
+build:
+	uv build
 
 test:
 	$(PYTEST)
@@ -26,24 +25,12 @@ fmt:
 
 check: lint test
 
-docker:
-	docker build -t $(IMAGE):$(TAG) .
-
 # Requires a real config; never point this at production data by accident.
-run-example: docker
-	mkdir -p out
-	docker run --rm \
-		-v "$(PWD)/config:/config:ro" \
-		-v "$(PWD)/out:/data" \
-		$(IMAGE):$(TAG) fetch --config /config/example.yaml --output /data
+run-example:
+	uv run rbl-fetch fetch --config config/local.yaml
 
-# Same image, different command: reconciliation with departmental registries.
-run-reconcile: docker
-	mkdir -p out
-	docker run --rm \
-		-v "$(PWD)/config:/config:ro" \
-		-v "$(PWD)/out:/data" \
-		$(IMAGE):$(TAG) reconcile --config /config/ --offline
+run-reconcile:
+	uv run rbl-fetch reconcile --config config/local.yaml --offline
 
 clean:
 	rm -rf dist build .pytest_cache .mypy_cache .ruff_cache out

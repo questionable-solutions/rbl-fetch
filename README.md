@@ -1,290 +1,266 @@
 # rbl-fetch
 
-**Russian Business Licence Fetch** — официальные выписки ЕГРЮЛ с УКЭП, события об изменении
-лицензий и сверка с ведомственными реестрами по списку компаний.
+**Russian Business Licence Fetch** — библиотека и CLI для официальных выписок ЕГРЮЛ с УКЭП,
+карточек ведомственных реестров и сверки лицензий по списку компаний.
 
-Сервис берёт из конфига перечень юрлиц и типов лицензий, получает по каждому ИНН выписку
-из ЕГРЮЛ (PDF, подписанный УКЭП ФНС), выделяет раздел «Сведения о лицензиях», отбирает нужные
-типы, складывает выписки в файловую систему и формирует JSON-сообщение: что появилось,
-что изменилось, что исчезло. Отдельной командой `reconcile` сервис заранее сверяет ожидаемые
-лицензии с ведомственными реестрами (ФСТЭК, Роскомнадзор, Росгвардия и др.) и выпускает отчёт
-о расхождениях. Обе команды запускаются как одноразовые контейнеры из Airflow — один образ,
-разные команды.
-
-> **Статус: 0.2 реализована.** Конфиг в двух раскладках, клиент ЕГРЮЛ, разбор выписки, состояние
-> и diff, событие `fetch`, сверка `reconcile` с адаптерами `file_csv` и `fstec_snapshot`, контейнер;
-> 40 тестов, ruff и mypy зелёные. ТЗ 0.3 (выписки реестров по типам, выписка ЕГРЮЛ одна на
-> организацию) описано в [`spec.md`](spec.md), реализация — этап M10.
->
-> В репозитории нет реальных ИНН, наименований компаний и выгрузок: все реквизиты — заглушки
-> (`0000000000`, «Пример-Порт»), конфиги с настоящими списками лежат в `config/local.yaml`
-> и в `.gitignore`.
-
-## Зачем
-
-Юридически значимый документ о лицензии с 01.01.2021 — не бумажный бланк и не скан, а запись
-в реестре и выписка, подписанная УКЭП (п. 1 ст. 7 129-ФЗ, п. 1 и 3 ст. 6 63-ФЗ). Выписка ЕГРЮЛ
-содержит раздел «Сведения о лицензиях» и обновляется ежедневно, поэтому она годится и как
-артефакт, и как ежедневный триггер изменений.
-
-Ведомственный реестр — второй источник: он даёт **записи** (номер, статус, виды работ) и
-позволяет увидеть расхождение раньше, чем его покажет ЕГРЮЛ (передача сведений занимает
-до 5 рабочих дней). Выписок с УКЭП ведомства в машиночитаемом виде не отдают — сверка
-не заменяет выписку, а дополняет её.
-
-## Что делает и чего не делает
-
-| Делает | Не делает |
-| --- | --- |
-| Скачивает официальную выписку по ИНН | Не ищет «сканы лицензий» — их не существует |
-| Разбирает раздел лицензий и фильтрует по типам | Не обходит капчу и не ротирует IP |
-| Сверяет ожидаемые лицензии с ведомственными реестрами | Не получает выписки ведомств с УКЭП |
-| Хранит актуальную выписку и архив прежних версий атомарно | Не загружает файлы в Битрикс24 (v1) |
-| Эмитит JSON-событие об изменениях и о расхождениях | Не содержит планировщика и БД |
-| Работает как контейнер в Airflow, одна команда на шаг | Не правит данные: расхождение — факт для человека |
+Основной путь использования — вызвать `fetch()` или `reconcile()` из Python. Те же операции
+доступны через CLI и готовый TaskFlow-адаптер. Airflow не является зависимостью библиотеки.
 
 ## Быстрый старт
 
-Требуется `uv` (и Docker — для контейнера).
+Требуется Python 3.12+ и `uv` для разработки.
 
 ```bash
 uv sync --frozen
-
-# валидация конфига (после M1; сейчас вернёт код 3)
 uv run rbl-fetch validate-config --config config/example.yaml
 uv run rbl-fetch validate-config --config config/split/
-
-# прогон (после M2–M4)
-uv run rbl-fetch fetch --config config/local.yaml --output ./out
-
-# сверка с реестрами (после M7)
-uv run rbl-fetch reconcile --config config/local.yaml --offline
 ```
 
-Контейнер:
+Конфигурация принимает один YAML-файл или каталог с файлом на раздел. Обе раскладки дают
+одинаковый канонический конфиг и `config_sha256`.
 
-```bash
-make docker
-docker run --rm rbl-fetch:0.2.0 --version
+### Вызов из Python
 
-docker run --rm \
-  -v "$PWD/config:/config:ro" \
-  -v "$PWD/out:/data" \
-  rbl-fetch:0.2.0 fetch --config /config/ --output /data
+```python
+from rbl_fetch import fetch, reconcile
 
-docker run --rm \
-  -v "$PWD/config:/config:ro" \
-  -v "$PWD/out:/data" \
-  rbl-fetch:0.2.0 reconcile --config /config/
+fetched = fetch("config/local.yaml")
+print(fetched.event["totals"], fetched.exit_code)
+
+# Только один ведомственный тип у одной компании:
+checked = reconcile(
+    "config/local.yaml",
+    companies=["company-a"],
+    departments=["fstec"],
+    license_types=["fstec.tzki"],
+)
+print(checked.event["by_verdict"], checked.exit_code)
 ```
+
+Результат содержит полное событие `event`, код `exit_code` и список локальных артефактов
+`artifacts`. Ошибки конфигурации вызывают `ConfigError`.
+
+### TaskFlow
+
+[`dags/rbl_taskflow.py`](dags/rbl_taskflow.py) содержит общий DAG `rbl_fetch` и фабрику
+ведомственных DAG. Файл можно скопировать в DAG-каталог Airflow. Путь к конфигу общего DAG
+задаётся переменной `RBL_FETCH_CONFIG`.
+
+Фабрика вызывается явно только для нужных ведомств:
+
+```python
+from rbl_taskflow import build_department_dag
+
+fstec_dag = build_department_dag("/srv/rbl/config", "fstec")
+rostrans_dag = build_department_dag(
+    "/srv/rbl/config",
+    "rostrans",
+    schedule="30 4 * * *",
+)
+```
+
+Получается топология:
+
+```text
+rbl_fetch                         # все компании, последовательные запросы ЕГРЮЛ
+└── fetch_all                     # также получает настроенные выписки реестров
+
+rbl_reconcile_fstec
+├── tzki                          # TaskGroup типа
+│   ├── company-a
+│   └── company-b
+└── szki
+    └── company-a
+```
+
+Для ручной сборки DAG достаточно публичного API:
+
+```python
+from airflow.decorators import task
+from rbl_fetch import reconcile
+
+@task
+def reconcile_company_a() -> dict:
+    result = reconcile(
+        "/srv/rbl/config",
+        companies=["company-a"],
+        license_types=["fstec.tzki"],
+    )
+    if result.exit_code == 5:
+        raise RuntimeError("reconcile failed")
+    return {"run_id": result.event["run_id"], "totals": result.event["totals"]}
+```
+
+Коды 4 и 6 являются обработанным результатом, поэтому TaskFlow-адаптер не считает их сбоем.
+Код 75 требует повтора после паузы. Ведомственные DAG используют `max_active_tasks=1`; общего
+жёсткого cross-DAG триггера нет, расписания задаёт эксплуатация.
+
+Пакет можно установить в среду workers (`pip install .`) либо разместить исходники в `include/`
+и добавить `include/rbl-fetch/src` в `PYTHONPATH`. Служебный `output_dir` должен быть общим или
+постоянным для fetch- и reconcile-workers, поскольку состояние и события хранятся локально.
 
 ## Конфигурация
 
-Полная схема — `spec.md` §4. `--config` принимает **файл** или **каталог**:
+Полная схема — [`spec.md`](spec.md) §4. Эталоны:
 
-| Раскладка | Как выглядит | Эталон |
-| --- | --- | --- |
-| `single` | один YAML, все разделы внутри | [`config/example.yaml`](config/example.yaml) |
-| `split` | каталог: `rbl.yaml` + файл на раздел (`run.yaml`, `companies.yaml`, `license_types.yaml`, …) | [`config/split/`](config/split/) |
+- [`config/example.yaml`](config/example.yaml) — single, все разделы в одном файле;
+- [`config/split/`](config/split/) — split, `rbl.yaml` и отдельные файлы разделов.
 
-Раскладки эквивалентны: обе дают одинаковый канонический конфиг и одинаковый `config_sha256`.
-В `single` можно точечно вынести разделы через `include:` — например, отдать `companies` и
-`license_types` владельцам данных, оставив всё остальное в одном файле. Правила сборки, имена
-файлов и запрет двусмысленности (раздел и в корне, и в файле) — `spec.md` §4.2.
-
-Ключевая часть — справочник типов лицензий: два уровня, **ведомство → типы**.
+Справочник двухуровневый: **ведомство → типы**. Полный id `fstec.tzki` используется в состоянии,
+событиях, путях и фильтрах. Компания может перечислить типы точечно или раскрыть ведомство
+через `departments: [fstec]`.
 
 ```yaml
 license_types:
-  fstec:                              # ведомство: уникальный семантический id
+  fstec:
     title: "ФСТЭК России"
     authority_any: ["ФСТЭК", "техническому и экспортному контролю"]
-    registry:                         # как это ведомство сверять (spec.md §4.3.5)
+    registry:
       adapter: fstec_snapshot
       dataset_id: "fstec-reg1"
     types:
-      tzki:                           # тип: id уникален внутри ведомства
+      tzki:
         title: "Техническая защита конфиденциальной информации"
         activity_all: ["техническая защита конфиденциальной информации"]
         required: true
 ```
 
-Полный id типа — `fstec.tzki`; он используется в state, путях, событиях и CLI. Компания может
-перечислить типы точечно (`license_types: [fstec.tzki]`) или взять ведомство целиком
-(`departments: [fstec]`).
+Для карточек реестра используются `registry.extract` и `companies[].registry_refs`:
 
-Минимум для запуска: компании (id, наименование, ИНН, типы или ведомства), ведомства с типами,
-каталоги вывода и событий, темп запросов. Для сверки — блок `reconcile` и `registry` у ведомства.
+```yaml
+registry:
+  adapter: rostrans_lookup
+  extract: {enabled: true, form: auto}  # card | pdf | auto
+```
 
-Правила: схема строгая (неизвестный ключ, дубликат ключа или раздела — ошибка), реквизиты
-в примере — заглушки, реальные ИНН/ОГРН в репозиторий не коммитить (`config/local.yaml`
-в `.gitignore`).
+```yaml
+registry_refs:
+  - {license_type: rostrans.prr_port, rd_id: "1100000000"}
+```
 
-## Что получается на выходе
+`rdId` берётся из QR существующей выписки или из конфига. При `form: pdf` документ ищется
+в `registry.extract.path` по маске `<ИНН>_<ведомство>_<тип>*.pdf`. `fetch --no-extracts`
+пропускает получение карточек и сохраняет их прежнее состояние.
+
+### Документы: файловая система или S3
+
+По умолчанию документы сохраняются локально:
+
+```yaml
+storage:
+  kind: filesystem
+  egrul_layout: "{company_id}"
+  layout: "{company_id}/{department}/{license_type}/{year}"
+  keep: current
+```
+
+S3 и S3-совместимые сервисы:
+
+```yaml
+storage:
+  kind: s3
+  s3:
+    bucket: licenses
+    prefix: rbl
+    endpoint_url: "https://storage.example.local"  # необязательно
+    region_name: "ru-central1"                     # необязательно
+```
+
+Через выбранный backend проходят только документы: PDF ЕГРЮЛ, PDF выписок, `card.json` и
+`card.html`. В событиях и указателях S3-документ обозначается как `s3://bucket/key`.
+`current.json`, `_state`, `_events`, `_reconcile`, `_manifests` и `_registries` остаются локальными.
+
+Доступ использует стандартную цепочку учётных данных AWS: переменные окружения, shared config
+или IAM role. Секреты в YAML не записываются.
+
+## Выходные данные
 
 ```text
 <output_dir>/
-  company-a/fstec/tzki/2026/2540000000_EGRUL_2026-12-09_ЮЭ9965-26-274449277.pdf   # актуальная
-  company-a/fstec/tzki/2026/current.json                                          # указатель на неё
-  company-a/fstec/tzki/2026/archive/2540000000_EGRUL_2026-12-08_....pdf           # вытесненная версия
-  _state/company-a.json
-  _events/fetch/2026/12/20261209T013000Z-7f3a1c.json
-  _events/reconcile/2026/12/20261209T010000Z-2c9e44.json
-  _registries/fstec/fstec-reg1/2026-12-07/reg1.csv
-  _reconcile/2026/12/20261209T010000Z-2c9e44.csv
-  _manifests/20261209T013000Z-7f3a1c.json
+  company-a/
+    2540000000_EGRUL_2026-12-23_ЮЭ9965-26-274449277.pdf
+    current.json                         # kind: egrul, схема 2
+    archive/
+    rostrans/prr_port/2026/
+      2540000000_rostrans_prr_port_2026-12-23.card.json
+      2540000000_rostrans_prr_port_2026-12-23.card.html
+      current.json                       # kind: registry, схема 2
+      archive/
+  _state/company-a.json                  # схема 3
+  _events/fetch/<year>/<month>/<run_id>.json
+  _events/reconcile/<year>/<month>/<run_id>.json
+  _registries/                           # локальный кэш снапшотов
+  _reconcile/<year>/<month>/<run_id>.{json,csv}
+  _manifests/<run_id>.json
 ```
 
-Событие `fetch` (`schema_version: 2`) — один JSON на прогон: итоги, по каждой компании статус,
-путь и `sha256` выписки (`extract.stored`, `extract.previous`), список изменений лицензий с полным
-id типа, неразобранные записи с причиной. Пример — [`examples/event.example.json`](examples/event.example.json),
-состояние — [`examples/state.example.json`](examples/state.example.json), указатель актуальной
-выписки — [`examples/current.example.json`](examples/current.example.json).
+Выписка ЕГРЮЛ одна на компанию. Артефакт типа — карточка или PDF реестра. `keep: current`
+сохраняет актуальный документ и вытесняет прежний в `archive/`; `keep: all` ведёт полный ряд.
+Побайтно совпадающие документы повторно не записываются. Для карточек изменения определяются
+по содержимому, статусу и `registry_version`, а не по времени запроса.
 
-Событие `reconcile` — тот же конверт с `mode: reconcile`: статус каждого реестра, `sha256` и дата
-публикации снапшота, по каждой паре (компания, тип) — вердикт (`match`, `egrul_lagging`,
-`registry_only`, `egrul_only`, `number_mismatch`, `terminated_in_registry`, `no_egrul_state`,
-`not_checked`). Пример — [`examples/reconcile-event.example.json`](examples/reconcile-event.example.json).
+События `fetch` и `reconcile` используют схему 3. Состояние содержит отдельно записи ЕГРЮЛ и
+`registry_extracts[]`; статус ведомства не перезаписывает признак наличия лицензии в ЕГРЮЛ.
+`reconcile` только читает состояние и может использовать статус уже сохранённой карточки.
 
-В stdout событие печатается одной строкой — так `DockerOperator` забирает его в XCom.
+Примеры находятся в [`examples/`](examples/).
 
-## Хранение выписок
+## CLI
 
-`storage.keep: current` (по умолчанию) — в каталоге типа одна актуальная выписка:
-
-- если в отслеживаемых лицензиях компании ничего не изменилось, скачанный PDF не записывается
-  (`extract.stored: false`) — то, что уже лежит, актуально; это единственное, что экономит диск,
-  сам запрос к ЕГРЮЛ выполняется всегда;
-- при изменениях новый PDF становится актуальным во всех каталогах типов компании, а прежний
-  переезжает в `archive/` того же каталога; `current.json` переключается на новый;
-- побайтно тот же документ второй раз не пишется (сравнение `sha256`).
-
-`storage.keep: all` — сохраняется каждая выписка (нужен весь ряд выдач, например для аудита);
-архив не ведётся. `run.retention_days` чистит `archive/`, актуальную выписку не удаляет никогда.
-Детали и порядок атомарной перестановки — `spec.md` §7.1.
-
-### Планируется: ТЗ 0.3 (этап M10), в коде пока нет
-
-- Выписка ЕГРЮЛ — **одна на организацию**, в корне `<company_id>/`. Копии по каталогам типов
-  уходят: тип получает свой артефакт, а не чужой документ (`spec.md` §7.1).
-- По каждому типу лицензии (`registry.extract.enabled`) сервис тянет **выписку из реестра
-  лицензий** с статусом: карточку записи реестра (`card.json` + `card.html`) или PDF, если он
-  положен человеком; каталог типа, `current.json`, `archive/` (`spec.md` §5.6, §7.6).
-- Пилот — Ространснадзор (`rostrans_lookup`, по `rdId` из выписки). Схемы состояния и события
-  становятся 3. Пока реализовано поведение 0.2: один PDF в каталоге каждого типа, `schema_version: 2`.
-
-## Коды возврата
+```bash
+uv run rbl-fetch fetch --config config/local.yaml --output ./out
+uv run rbl-fetch reconcile --config config/local.yaml --offline
+uv run rbl-fetch fetch --config config/local.yaml --department fstec --license-type fstec.tzki
+uv run rbl-fetch fetch --config config/local.yaml --no-extracts
+```
 
 | Код | Значение |
 | --- | --- |
-| 0 | Успех, в том числе «изменений нет» и «расхождений нет» |
-| 2 | Ошибка конфига/аргументов, включая раскладку и ссылки на типы |
-| 3 | Заглушка каркаса |
-| 4 | Частичный успех (часть компаний или ведомств с ошибками) |
-| 5 | Все компании с ошибками; при `--fail-on-mismatch` — расхождения |
-| 6 | Сверка выполнена, есть расхождения или неполнота — успех для DAG, ветка алерта |
-| 75 | Капча/временная блокировка — повторить позже |
-| 130 | Прерывание |
+| 0 | Успех, включая отсутствие изменений |
+| 2 | Ошибка конфигурации или аргументов |
+| 4 | Частичный успех, включая недоступную выписку реестра |
+| 5 | Все компании с ошибками или жёсткий `--fail-on-mismatch` |
+| 6 | Сверка завершена, есть расхождения или неполнота |
+| 75 | Капча/временная блокировка ЕГРЮЛ, повторить позже |
 
-Код 6 — это результат работы, а не сбой: DAG не должен ретраить задачу, которая нашла
-расхождение. Жёсткий гейт включается `--fail-on-mismatch`.
+## Эксплуатационные ограничения
 
-## Airflow
+- Запросы ЕГРЮЛ последовательные, с паузой и честным `User-Agent`; капча автоматически не решается.
+- Данные ЕГРЮЛ могут отставать от ведомства; окно настраивается `lag_grace_days`.
+- Для источников с авторизацией или капчей используется внешняя нормализованная выгрузка `file_csv`.
+- В выписках и карточках могут быть персональные данные; хранить их следует в контуре. В события
+  и логи адреса и ФИО из карточек не попадают.
+- На workers должны быть установлены Russian Trusted Root CA и актуальные промежуточные
+  сертификаты Минцифры. TLS-проверка не отключается.
+- Карточка реестра не выдаётся за выписку с УКЭП: `document_form` явно различает `card` и `pdf`.
 
-Две задачи, один образ, разница только в `command`: сначала сверка (не зависит от ЕГРЮЛ),
-затем выписки.
-
-```python
-from datetime import timedelta
-
-from airflow.providers.docker.operators.docker import DockerOperator
-from docker.types import Mount
-
-COMMON = dict(
-    image="registry.example.local/data-office/rbl-fetch:0.2.0",
-    docker_url="unix://var/run/docker.sock",
-    network_mode="bridge",
-    mounts=[
-        Mount(source="/srv/rbl/config", target="/config", type="bind", read_only=True),
-        Mount(source="/srv/rbl/data", target="/data", type="bind"),
-    ],
-    mount_tmp_dir=False,
-    auto_remove="success",
-    retrieve_output=True,
-    retrieve_output_path="/tmp/stdout.json",
-    do_xcom_push=True,
-)
-
-reconcile_licences = DockerOperator(
-    task_id="rbl_reconcile_licences",
-    command="reconcile --config /config/ --emit both",
-    execution_timeout=timedelta(minutes=45),
-    retries=1,
-    retry_delay=timedelta(minutes=20),
-    **COMMON,
-)
-
-fetch_egrul = DockerOperator(
-    task_id="rbl_fetch_egrul",
-    command="fetch --config /config/ --output /data --emit both",
-    execution_timeout=timedelta(minutes=30),
-    retries=2,
-    retry_delay=timedelta(minutes=45),
-    **COMMON,
-)
-
-reconcile_licences >> fetch_egrul
-```
-
-Конфиг монтируется каталогом — образ не зависит от раскладки. Код 6 от `reconcile` не валит таск:
-событие уходит в XCom, а ветка алерта строится на `totals.mismatch` / `by_verdict`.
-
-## Ограничения, которые надо знать
-
-- **Капча ЕГРЮЛ.** Сервис ФНС включает её адаптивно. При срабатывании прогон останавливается
-  с кодом 75; капча не решается автоматически. Повтор — через 30–60 минут.
-- **Задержка ЕГРЮЛ.** Лицензирующий орган передаёт сведения до 5 рабочих дней, поэтому новая
-  лицензия появляется в ЕГРЮЛ позже, чем в ведомственном реестре. Это окно (`lag_grace_days`:
-  по умолчанию 10 дней, задаётся отдельно на каждое ведомство) даёт вердикт `egrul_lagging`,
-  а не `registry_only`.
-- **Свежесть реестров.** Ежедневные полные срезы есть у ФСТЭК, Роскомнадзора и Росгвардии.
-  Росздравнадзор — неделя, ФСБ — месяц, Ространснадзор — год, МЧС — только точечный запрос.
-  Устаревший снапшот даёт `stale` и предупреждение, но вердикты считаются.
-- **Нет ежедневного канала — ставим `file_csv`.** Если источник требует авторизации или капчи,
-  адаптер не пишется: выгрузку кладёт человек или внешний робот.
-- **Старые номера.** В ЕГРЮЛ номер может быть в формате до 2021 года («02970», «13259 Н»);
-  сервис фиксирует его как есть, а сверка показывает `number_mismatch` с `numbers_relation`.
-- **Гостайна.** Лицензии на деятельность по защите государственной тайны в ЕГРЮЛ не попадают.
-- **Подпись.** `sha256` считается всегда; криптографическая проверка УКЭП — только через внешний
-  ГОСТ-провайдер (`run.signature`). Записи реестров подписью не сопровождаются — сверка
-  подтверждает факт и реквизиты, а не юридическую значимость.
-- **ПДн.** В выписке есть ФИО и адреса, в снапшотах реестров — адреса и иногда ФИО: хранить
-  в контуре, не логировать, не пересылать наружу.
-- **Сертификаты Минцифры.** В образ кладутся Russian Trusted Root CA и промежуточные из
-  официального архива `gu-st.ru`. Одного `russian_trusted_sub_ca_pem.crt` недостаточно:
-  выпускающий CA ротировался, `reestr.fstec.ru` подписан `russian_trusted_sub_ca_2024_pem.crt`.
-  Скачивание при сборке best-effort — в сети без доступа к `gu-st.ru` образ соберётся, но реестр
-  ФСТЭК будет недоступен. Проверка TLS не отключается; TLS-проверка к `reestr.fstec.ru`
-  из собранного образа проходит.
-
-## Разработка
+## Разработка и карта кода
 
 ```bash
-make setup    # uv sync --frozen
-make check    # ruff + mypy + pytest (CI в репозитории нет — гейты запускаются локально)
-make docker   # сборка образа
+make setup
+make check    # ruff + mypy + pytest
+make build    # wheel и sdist через uv build
 ```
-
-Структура:
 
 ```text
-src/rbl_fetch/   пакет (cli.py — контракт команд и коды возврата)
-tests/unit/      unit-тесты; tests/fixtures/ — golden-данные, сеть запрещена
-config/          example.yaml (single), split/ (split), local.yaml (локальный, в .gitignore)
-examples/        примеры события fetch, события reconcile, состояния и current.json
-spec.md          техническое задание
-Dockerfile       runtime-образ для Airflow DockerOperator
+src/rbl_fetch/
+  api.py                 публичные fetch/reconcile и фильтры
+  planning.py            состав ведомства без зависимости от Airflow
+  pipeline.py            ЕГРЮЛ → diff → документы → состояние → событие
+  registry_extracts.py   получение и сохранение артефактов типов
+  reconcile.py           сверка, вердикты и отчёты
+  documents.py           интерфейс документов + FileSystemStore/S3Store
+  storage.py             layout, current.json, архив и ретенция
+  registries/            адаптеры источников; формат ведомства живёт здесь
+  config/                строгая схема и сборка single/split
+  cli.py                 argparse и коды возврата
+
+dags/rbl_taskflow.py     общий DAG и build_department_dag()
+tests/unit/              тесты без сети; tests/fixtures/ — обезличенные данные
 ```
 
-Собственник: Data Office. Репозиторий публичный: реальные списки компаний, выписки и выгрузки
-реестров в него не попадают — только код, контракт и обезличенные примеры.
+Направление зависимостей: CLI и Airflow вызывают `api.py`; операции используют конфигурацию,
+источники, состояние и хранение. Airflow не импортируется библиотекой.
+
+В репозитории нет реальных ИНН, выписок и выгрузок. Локальные конфиги `config/local.yaml` и
+`config/local/` исключены через `.gitignore`.

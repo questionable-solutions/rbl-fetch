@@ -22,7 +22,7 @@ def envelope(
     loaded: LoadedConfig,
 ) -> dict[str, Any]:
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "run_id": run_id,
         "tool": {"name": "rbl-fetch", "version": version},
         "mode": mode,
