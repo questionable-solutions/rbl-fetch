@@ -1,5 +1,3 @@
-"""End-to-end M10 fetch through the public API with local protocol doubles."""
-
 from __future__ import annotations
 
 import json
@@ -10,7 +8,7 @@ import pytest
 import respx
 
 import rbl_fetch.pipeline as pipeline
-from rbl_fetch import fetch, reconcile
+from rbl_fetch import RunStatus, fetch_all, reconcile_company
 from rbl_fetch.egrul import SearchRow
 from rbl_fetch.registries.rostrans import DEFAULT_URL
 
@@ -78,11 +76,11 @@ def test_fetch_stores_one_egrul_and_registry_card_idempotently(
     route = respx.get(f"{DEFAULT_URL}?rdId=1100000000").respond(content=card.encode())
     config = _config(tmp_path)
 
-    first = fetch(config, emit_mode="file")
-    second = fetch(config, emit_mode="file")
+    first = fetch_all(config, emit_mode="file")
+    second = fetch_all(config, emit_mode="file")
 
-    assert first.exit_code == 0
-    assert second.exit_code == 0
+    assert first.status is RunStatus.SUCCESS
+    assert second.status is RunStatus.SUCCESS
     assert first.event["schema_version"] == 3
     assert first.event["companies"][0]["registry_extracts"][0]["status"] == "active"
     assert second.event["companies"][0]["extract"]["stored"] is False
@@ -102,7 +100,7 @@ def test_fetch_stores_one_egrul_and_registry_card_idempotently(
     assert state["registry_extracts"][0]["status"] == "active"
     assert (tmp_path / "_manifests" / f"{first.event['run_id']}.json").is_file()
 
-    reconciled = reconcile(config, emit_mode="file")
+    reconciled = reconcile_company(config, "company-a", emit_mode="file")
     licence = reconciled.event["companies"][0]["licenses"][0]
     assert licence["registry"]["status"] == "active"
     assert licence["verdict"] == "registry_only"
@@ -119,10 +117,10 @@ def test_no_extracts_preserves_registry_state(
         content=card.replace("0000000000", "2540000000").encode()
     )
     config = _config(tmp_path)
-    fetch(config, emit_mode="file")
+    fetch_all(config, emit_mode="file")
     calls = route.call_count
 
-    result = fetch(config, emit_mode="file", include_extracts=False)
+    result = fetch_all(config, emit_mode="file", include_extracts=False)
 
     assert route.call_count == calls
     assert result.event["companies"][0]["registry_extracts"] == []
@@ -144,7 +142,7 @@ def test_pdf_extract_stores_document_and_card(
         encoding="utf-8",
     )
 
-    result = fetch(config, emit_mode="file")
+    result = fetch_all(config, emit_mode="file")
 
     entry = result.event["companies"][0]["registry_extracts"][0]
     assert entry["document_form"] == "pdf"
@@ -166,9 +164,9 @@ def test_missing_rd_id_is_partial_and_does_not_create_card(
         encoding="utf-8",
     )
 
-    result = fetch(config, emit_mode="file")
+    result = fetch_all(config, emit_mode="file")
 
-    assert result.exit_code == 4
+    assert result.status is RunStatus.PARTIAL
     company = result.event["companies"][0]
     assert company["status"] == "partial"
     assert company["registry_extracts"][0]["reason"] == "rd_id_missing"
@@ -192,11 +190,11 @@ def test_extract_mismatch_keeps_previous_card(
         ]
     )
     config = _config(tmp_path)
-    fetch(config, emit_mode="file")
+    fetch_all(config, emit_mode="file")
 
-    result = fetch(config, emit_mode="file")
+    result = fetch_all(config, emit_mode="file")
 
-    assert result.exit_code == 4
+    assert result.status is RunStatus.PARTIAL
     entry = result.event["companies"][0]["registry_extracts"][0]
     assert entry["reason"] == "extract_mismatch"
     cards = list((tmp_path / "company-a").glob("rostrans/prr_port/*/*.card.json"))

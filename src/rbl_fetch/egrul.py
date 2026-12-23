@@ -1,4 +1,4 @@
-"""HTTP client for egrul.nalog.ru (spec.md §5.1)."""
+"""HTTP client for egrul.nalog.ru."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ class EgrulError(Exception):
 
 
 class CaptchaRequired(EgrulError):
-    """The service demanded a captcha; the run must stop (exit code 75)."""
+    """The service demanded a captcha; the run must stop."""
 
 
 class ExtractNotFound(EgrulError):
@@ -65,7 +65,6 @@ class EgrulClient:
         if response.status_code >= 400:
             raise EgrulError(f"index.html returned {response.status_code}")
 
-    # -- transport ------------------------------------------------------
     def _get(self, path: str, **kwargs: Any) -> httpx.Response:
         return self._call("GET", path, **kwargs)
 
@@ -100,7 +99,6 @@ class EgrulClient:
             raise EgrulError(f"service errors: {errors}")
         return payload
 
-    # -- protocol -------------------------------------------------------
     def search(self, inn: str) -> SearchRow | None:
         response = self._client.post(
             "/",

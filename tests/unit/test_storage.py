@@ -1,5 +1,3 @@
-"""Storage modes: one current extract plus archive (spec.md §7.1)."""
-
 from __future__ import annotations
 
 import json

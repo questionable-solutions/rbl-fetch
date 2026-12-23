@@ -1,0 +1,30 @@
+site_name: rbl-fetch
+site_description: Выписки ЕГРЮЛ, карточки реестров и сверка лицензий
+repo_url: https://github.com/questionable-solutions/rbl-fetch
+edit_uri: edit/main/docs/
+theme:
+  name: material
+  language: ru
+  features:
+    - content.code.copy
+    - navigation.sections
+    - navigation.top
+    - search.highlight
+plugins:
+  - search
+markdown_extensions:
+  - admonition
+  - pymdownx.superfences
+  - toc:
+      permalink: true
+nav:
+  - Обзор: index.md
+  - Быстрый старт: quickstart.md
+  - Операции и результаты: operations.md
+  - Конфигурация: configuration.md
+  - Airflow: airflow.md
+  - Хранение документов: storage.md
+  - События и состояние: events.md
+  - Источники данных: sources.md
+  - Архитектура: architecture.md
+  - Разработка: development.md

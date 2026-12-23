@@ -1,5 +1,3 @@
-"""Configuration loader: layouts, equivalence, strictness (spec.md §4.2, §4.7)."""
-
 from __future__ import annotations
 
 from pathlib import Path

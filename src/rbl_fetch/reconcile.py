@@ -1,4 +1,4 @@
-"""`reconcile` pipeline: departmental registries vs EGRUL state (spec.md §8.2)."""
+"""Compare departmental registries with saved EGRUL state."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import secrets
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import structlog
@@ -28,6 +28,7 @@ from rbl_fetch.registries.base import (
     RegistrySchemaMismatch,
     RegistrySource,
     RegistryUnavailable,
+    Status,
 )
 from rbl_fetch.state import (
     CompanyState,
@@ -203,7 +204,7 @@ def _prepare_registries(
             prepared[department_id] = PreparedRegistry(
                 department_id, None, None, str(exc), "registry_unavailable"
             )
-        except Exception as exc:  # noqa: BLE001 - one registry must not kill the run
+        except Exception as exc:
             prepared[department_id] = PreparedRegistry(
                 department_id, None, None, str(exc), "registry_error"
             )
@@ -220,7 +221,7 @@ def _record_from_extract(extract: StoredRegistryExtract) -> RegistryRecord:
         number=extract.number,
         registry_number=extract.erul,
         activity=[],
-        status=extract.status,  # type: ignore[arg-type]
+        status=cast(Status, extract.status),
         issued_at=extract.issued_at,
         valid_to=extract.valid_to,
         authority=None,

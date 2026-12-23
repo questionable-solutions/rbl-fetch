@@ -1,5 +1,3 @@
-"""S3 document operations use checked boto3 requests without network access."""
-
 from __future__ import annotations
 
 import io

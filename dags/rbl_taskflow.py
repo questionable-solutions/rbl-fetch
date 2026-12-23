@@ -14,42 +14,34 @@ except ImportError:
 
 from airflow.models.dag import DAG
 
-from rbl_fetch import LicenseTypePlan, department_plan, fetch, reconcile
+import rbl_fetch
 
 DEFAULT_CONFIG = os.environ.get("RBL_FETCH_CONFIG", "config/local.yaml")
 
 
-def _summary(result: Any) -> dict[str, Any]:
-    if result.exit_code in {2, 5, 75}:
-        raise RuntimeError(f"rbl-fetch finished with exit code {result.exit_code}")
-    return {
-        "run_id": result.event["run_id"],
-        "exit_code": result.exit_code,
-        "totals": result.event.get("totals", {}),
-        "artifacts": result.artifacts,
-    }
+def _summary(result: rbl_fetch.OperationResult) -> dict[str, Any]:
+    result.raise_for_failure()
+    return result.summary
 
 
 @task(execution_timeout=timedelta(minutes=30), retries=2, retry_delay=timedelta(minutes=45))
 def fetch_all(config_path: str) -> dict[str, Any]:
     """Fetch all enabled companies sequentially in one EGRUL run."""
-    return _summary(fetch(config_path))
+    return _summary(rbl_fetch.fetch_all(config_path))
 
 
 @task
 def reconcile_company(
     config_path: str,
-    department: str,
     license_type: str,
     company: str,
 ) -> dict[str, Any]:
     """Reconcile one company and licence type."""
     return _summary(
-        reconcile(
+        rbl_fetch.reconcile_company(
             config_path,
-            companies=[company],
-            departments=[department],
-            license_types=[license_type],
+            company,
+            license_type=license_type,
         )
     )
 
@@ -83,7 +75,7 @@ def build_department_dag(
 ) -> DAG:
     """Build one reconciliation DAG with a task group per licence type."""
     config_path = str(config_path)
-    plan = department_plan(config_path, department_id)
+    plan = rbl_fetch.department_plan(config_path, department_id)
 
     @dag(
         dag_id=dag_id or f"rbl_reconcile_{department_id}",
@@ -94,7 +86,7 @@ def build_department_dag(
         tags=tags or ["rbl", "reconcile", department_id],
     )
     def department_dag() -> None:
-        def add_type_group(type_plan: LicenseTypePlan) -> None:
+        def add_type_group(type_plan: rbl_fetch.LicenseTypePlan) -> None:
             @task_group(group_id=type_plan.type_id)
             def reconcile_type() -> None:
                 for company in type_plan.companies:
@@ -103,7 +95,7 @@ def build_department_dag(
                         retries=retries,
                         retry_delay=retry_delay,
                         execution_timeout=execution_timeout,
-                    )(config_path, department_id, type_plan.license_type, company)
+                    )(config_path, type_plan.license_type, company)
 
             reconcile_type()
 

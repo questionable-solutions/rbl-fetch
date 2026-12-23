@@ -1,4 +1,4 @@
-"""Company state and change detection (spec.md §7.2)."""
+"""Company state and scoped change detection."""
 
 from __future__ import annotations
 

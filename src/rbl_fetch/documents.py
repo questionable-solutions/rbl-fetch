@@ -9,9 +9,6 @@ from pathlib import Path
 from typing import Any, Protocol, cast
 from urllib.parse import urlparse
 
-import boto3
-from botocore.exceptions import ClientError
-
 from rbl_fetch.config.models import S3Cfg, StorageCfg
 
 
@@ -93,9 +90,13 @@ class S3Store:
     def __init__(self, cfg: S3Cfg, *, client: Any = None) -> None:
         self.cfg = cfg
         self.prefix = cfg.prefix.strip("/")
-        self.client = client or boto3.client(
-            "s3", endpoint_url=cfg.endpoint_url, region_name=cfg.region_name
-        )
+        if client is None:
+            try:
+                import boto3
+            except ImportError as exc:
+                raise RuntimeError("S3 support requires the 'rbl-fetch[s3]' extra") from exc
+            client = boto3.client("s3", endpoint_url=cfg.endpoint_url, region_name=cfg.region_name)
+        self.client = client
 
     def locate(self, relative_path: str) -> str:
         key = self._key(relative_path)
@@ -112,6 +113,8 @@ class S3Store:
         return parsed.netloc, parsed.path.lstrip("/")
 
     def exists(self, location: str) -> bool:
+        from botocore.exceptions import ClientError
+
         bucket, key = self._parts(location)
         try:
             self.client.head_object(Bucket=bucket, Key=key)

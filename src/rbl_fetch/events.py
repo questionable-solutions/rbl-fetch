@@ -1,4 +1,4 @@
-"""Event documents: envelope, emitting to file/stdout (spec.md §7.3, §7.4)."""
+"""Event envelopes and JSON output."""
 
 from __future__ import annotations
 

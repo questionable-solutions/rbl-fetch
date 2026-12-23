@@ -1,5 +1,3 @@
-"""Department plans are deterministic and independent of Airflow."""
-
 from __future__ import annotations
 
 from pathlib import Path

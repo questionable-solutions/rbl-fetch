@@ -1,4 +1,4 @@
-# Команда reconcile (spec.md §8.2): предварительная сверка с ведомственными реестрами.
+# Предварительная сверка с ведомственными реестрами.
 reconcile:
   cache_dir: /data/_registries
   report_dir: /data/_reconcile

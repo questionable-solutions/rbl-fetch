@@ -1,5 +1,3 @@
-"""Matching rules (spec.md §5.3) and number comparison."""
-
 from __future__ import annotations
 
 from rbl_fetch.config.models import QualifiedType

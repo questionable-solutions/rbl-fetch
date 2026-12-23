@@ -1,4 +1,4 @@
-"""Registry adapter factory (spec.md §4.3.5)."""
+"""Build the configured registry adapter."""
 
 from __future__ import annotations
 
@@ -15,12 +15,12 @@ FSTEC_DEFAULT_URL = (
 
 
 class AdapterNotImplemented(Exception):
-    """The adapter is declared in the schema but not implemented yet (M8 in spec.md)."""
+    """The adapter is declared in the schema but not implemented."""
 
 
 def build_adapter(cfg: RegistryCfg) -> RegistryAdapter:
     if cfg.adapter == "file_csv":
-        assert cfg.path is not None  # guaranteed by the model validator
+        assert cfg.path is not None
         return FileCsvAdapter(
             cfg.path,
             cfg.mapping,
@@ -38,7 +38,5 @@ def build_adapter(cfg: RegistryCfg) -> RegistryAdapter:
             activity_separator=cfg.activity_separator,
         )
     if cfg.adapter == "rostrans_lookup":
-        return RostransLookupAdapter(
-            cfg.url, status_map=cfg.status_map, dataset_id=cfg.dataset_id
-        )
+        return RostransLookupAdapter(cfg.url, status_map=cfg.status_map, dataset_id=cfg.dataset_id)
     raise AdapterNotImplemented(cfg.adapter)

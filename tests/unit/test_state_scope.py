@@ -1,5 +1,3 @@
-"""Filtered runs must not destroy state of the types they do not look at."""
-
 from __future__ import annotations
 
 from rbl_fetch.state import CompanyState, LicenceRecord, StoredLicence, diff

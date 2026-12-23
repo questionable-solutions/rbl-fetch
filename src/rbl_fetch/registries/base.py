@@ -1,4 +1,4 @@
-"""Registry adapter contract (spec.md, Приложение C)."""
+"""Normalized registry and document contracts."""
 
 from __future__ import annotations
 

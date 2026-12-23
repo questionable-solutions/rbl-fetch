@@ -1,5 +1,5 @@
 # rbl-fetch — пример конфигурации, раскладка single (все разделы в одном файле).
-# Схема — spec.md §4.3; эквивалентная раскладка split — config/split/.
+# Схема — docs/configuration.md; эквивалентная раскладка split — config/split/.
 # Реквизиты в примере — заглушки: перед запуском заполнить реальные ИНН/ОГРН.
 
 version: 2
@@ -40,7 +40,7 @@ storage:
   egrul_layout: "{company_id}"
   # {department} и {license_type} — двухуровневое дерево; {license_type} требует {department}
   layout: "{company_id}/{department}/{license_type}/{year}"
-  keep: current                  # одна актуальная выписка + archive/; all — каждая (spec.md §7.1)
+  keep: current                  # актуальный документ + archive/; all — каждая версия
   write_manifest: true
 
 events:
@@ -50,7 +50,7 @@ events:
   emit_to_stdout: true
   include_unchanged: false       # в событие fetch только изменения и ошибки
 
-# Команда reconcile (spec.md §8.2): предварительная сверка с ведомственными реестрами.
+# Предварительная сверка с ведомственными реестрами.
 reconcile:
   cache_dir: /data/_registries
   report_dir: /data/_reconcile
@@ -83,9 +83,9 @@ companies:
     license_types: [rostrans.auto]
     enabled: true
 
-# Ведомства и их типы лицензий (spec.md §4.3.4).
+# Ведомства и их типы лицензий.
 # Полный id типа — "<ведомство>.<тип>". authority_any ведомства — общий фильтр по органу,
-# тип может переопределить его своим authority_any. Матчинг — по подстрокам, spec.md §5.3.
+# тип может переопределить его своим authority_any. Матчинг — по подстрокам.
 license_types:
   fstec:
     title: "ФСТЭК России"
@@ -115,7 +115,7 @@ license_types:
     authority_any: ["Роскомнадзор", "связи, информационных технологий"]
     url: "https://rkn.gov.ru/opendata/7705846236-LicComm/"
     registry:
-      adapter: none              # адаптер rkn_snapshot — этап M8 (spec.md, Приложение D)
+      adapter: none              # rkn_snapshot зарезервирован, но ещё не реализован
       dataset_id: "7705846236-LicComm"
     types:
       comm:

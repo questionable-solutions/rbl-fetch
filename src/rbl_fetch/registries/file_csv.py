@@ -1,4 +1,4 @@
-"""Local CSV export adapter (spec.md §4.3.6)."""
+"""Read normalized licence records from a local CSV export."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import csv
 import hashlib
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from rbl_fetch.registries.base import (
     PreparedSource,
@@ -35,7 +35,7 @@ def normalize_status(value: str, mapping: dict[str, list[str]] | None) -> Status
         if status in ("active", "suspended", "terminated") and any(
             needle.lower() in haystack for needle in needles
         ):
-            return status  # type: ignore[return-value]
+            return cast(Status, status)
     return "unknown"
 
 

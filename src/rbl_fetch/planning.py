@@ -43,8 +43,7 @@ def department_plan(config_path: str | Path, department_id: str) -> DepartmentPl
         companies = tuple(
             company.id
             for company in sorted(config.companies, key=lambda item: item.id)
-            if company.enabled
-            and license_type in company_type_refs(company, config.license_types)
+            if company.enabled and license_type in company_type_refs(company, config.license_types)
         )
         types.append(
             LicenseTypePlan(

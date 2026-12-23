@@ -1,5 +1,3 @@
-"""Smoke tests: packaging, CLI surface and the implemented commands."""
-
 from __future__ import annotations
 
 from pathlib import Path
