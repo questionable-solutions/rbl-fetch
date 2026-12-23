@@ -62,7 +62,6 @@ class FstecSnapshotAdapter:
         self._index: dict[str, list[RegistryRecord]] = {}
         self._source: RegistrySource | None = None
 
-    # -- cache ----------------------------------------------------------
     def _cache_root(self, ctx: RegistryContext) -> Path:
         return ctx.cache_dir / "fstec" / self.dataset_id
 
@@ -83,14 +82,14 @@ class FstecSnapshotAdapter:
         os.replace(part, root / "latest.json")
 
     def _download(self, ctx: RegistryContext, root: Path) -> dict[str, object]:
-        request = urllib.request.Request(  # noqa: S310 - https URL from the config
+        request = urllib.request.Request(
             self.url,
             headers={"User-Agent": ctx.user_agent, "Referer": "https://reestr.fstec.ru/"},
         )
         limit = min(ctx.max_bytes, 64 * 1024 * 1024)
         digest = hashlib.sha256()
         buffer = io.BytesIO()
-        with urllib.request.urlopen(request, timeout=ctx.timeout_s) as response:  # noqa: S310
+        with urllib.request.urlopen(request, timeout=ctx.timeout_s) as response:
             while True:
                 chunk = response.read(256 * 1024)
                 if not chunk:
@@ -120,7 +119,6 @@ class FstecSnapshotAdapter:
         self._write_latest(root, latest)
         return latest
 
-    # -- adapter --------------------------------------------------------
     def prepare(self, ctx: RegistryContext) -> PreparedSource:
         root = self._cache_root(ctx)
         latest = self._load_latest(root)

@@ -15,7 +15,7 @@ Golden inputs for parser and change-detection tests. CI never calls egrul.nalog.
 - `config_minimal.yaml` и `config_full.yaml` — валидные конфиги; `config_invalid_*.yaml` —
   по одному на класс ошибки.
 - `config_split/**` — каталог-раскладка, семантически равная `config_full.yaml`
-  (тест эквивалентности раскладок, spec.md §4.7).
+  (тест эквивалентности раскладок, docs/configuration.md).
 - `fstec_reg1_slice.csv` — вырезка реальной выгрузки ФСТЭК (ТЗКИ) на 20–30 строк с двумя ИНН
   из тестового списка; варианты `_terminated.csv` (статус «прекращена»),
   `_no_column.csv` (нет колонки ИНН → `registry_schema_mismatch`),

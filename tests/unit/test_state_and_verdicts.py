@@ -1,11 +1,9 @@
-"""State diff (spec.md §7.2) and reconcile verdicts (spec.md §8.2.1)."""
-
 from __future__ import annotations
 
 from datetime import date, timedelta
 
 from rbl_fetch.reconcile import _verdict
-from rbl_fetch.registries.base import RegistryRecord, RegistrySource
+from rbl_fetch.registries.base import RegistryRecord, RegistrySource, Status
 from rbl_fetch.state import CompanyState, LicenceRecord, StoredLicence, diff
 
 SOURCE = RegistrySource(
@@ -48,7 +46,7 @@ def stored(number: str = "Л050-00101-25/00012345", status: str = "active") -> S
 
 def registry_record(
     number: str = "Л050-00101-25/00012345",
-    status: str = "active",
+    status: Status = "active",
     issued: str | None = "2026-12-08",
 ) -> RegistryRecord:
     return RegistryRecord(
@@ -57,7 +55,7 @@ def registry_record(
         number=number,
         registry_number=number,
         activity=["Техническая защита конфиденциальной информации"],
-        status=status,  # type: ignore[arg-type]
+        status=status,
         issued_at=issued,
         valid_to=None,
         authority="ФСТЭК России",

@@ -1,4 +1,4 @@
-"""Strict configuration schema (spec.md §4.3)."""
+"""Strict configuration models."""
 
 from __future__ import annotations
 
@@ -307,7 +307,7 @@ class Config(Section):
 
 
 class QualifiedType(Section):
-    """A licence type with its department resolved and patterns flattened (spec.md §4.5)."""
+    """A licence type with resolved department rules."""
 
     department: str
     type_id: str

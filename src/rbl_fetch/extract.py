@@ -1,13 +1,4 @@
-"""EGRUL extract parsing (spec.md §5.2, Приложение B).
-
-Real extracts are a two-column table: numbered field names on the left (x < 300),
-values on the right. Rows are top-aligned, so a value belongs to the closest field
-row at or above it; multi-line values simply continue downward. Page footers and the
-bare record ordinal (``1``, ``2``, …) are filtered out.
-
-``parse_pdf`` works on coordinates; ``parse_extract`` keeps the simpler text-stream
-parser for layouts without coordinates (tests, older extracts).
-"""
+"""Parse plain-text and two-column EGRUL licence sections."""
 
 from __future__ import annotations
 
@@ -16,8 +7,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from pdfminer.high_level import extract_pages, extract_text
-from pdfminer.layout import LAParams, LTTextLine
+from pypdf import PageObject, PdfReader, mult
 
 from rbl_fetch.matching import normalize
 
@@ -91,10 +81,8 @@ class _Field:
 
 
 def pdf_to_text(data: bytes) -> str:
-    return extract_text(
-        io.BytesIO(data),
-        laparams=LAParams(line_margin=0.3, char_margin=2.0, word_margin=0.1),
-    )
+    reader = PdfReader(io.BytesIO(data))
+    return "\n".join(page.extract_text() or "" for page in reader.pages)
 
 
 def _iso(value: str) -> str | None:
@@ -164,9 +152,6 @@ def _record_from(values: dict[str, str], raw: list[str]) -> ParsedLicence:
         order=values.get("order"),
         raw="\n".join(raw).strip(),
     )
-
-
-# --------------------------------------------------------------- text layout
 
 
 def _tokens(lines: list[str]) -> list[tuple[str, str]]:
@@ -263,21 +248,31 @@ def parse_extract(text: str) -> ParsedExtract:
     return ParsedExtract(text=text, licences=tuple(_parse_tokens(_tokens(lines))), has_section=True)
 
 
-# ------------------------------------------------------------- pdf layout
+def _page_layout_lines(page: PageObject, page_no: int) -> list[_Line]:
+    lines: list[_Line] = []
+
+    def visitor_text(
+        text: str,
+        cm: list[float],
+        tm: list[float],
+        font_dict: dict[str, Any] | None,
+        font_size: float,
+    ) -> None:
+        if not text.strip():
+            return
+        x, y = mult(tm, cm)[4:6]
+        value = text.strip()
+        if not FOOTER.match(value):
+            lines.append(_Line(page_no, y, y + font_size, x, value))
+
+    page.extract_text(visitor_text=visitor_text)
+    return lines
 
 
 def _layout_lines(data: bytes) -> list[_Line]:
     lines: list[_Line] = []
-    for page_no, page in enumerate(extract_pages(io.BytesIO(data), laparams=None)):
-        stack: list[Any] = [page]
-        while stack:
-            element = stack.pop()
-            if isinstance(element, LTTextLine):
-                text = element.get_text().strip()
-                if text and not FOOTER.match(text):
-                    lines.append(_Line(page_no, element.y0, element.y1, element.x0, text))
-            elif hasattr(element, "__iter__"):
-                stack.extend(list(element))
+    for page_no, page in enumerate(PdfReader(io.BytesIO(data)).pages):
+        lines.extend(_page_layout_lines(page, page_no))
     lines.sort(key=lambda line: (line.page, -line.y0, line.x0))
     return lines
 
@@ -316,7 +311,7 @@ def _fields(section: list[_Line]) -> tuple[list[_Field], list[float]]:
         if numbered:
             fields.append(_Field(numbered.group(2).strip(), line.key, line.page, []))
         elif ORDINAL.match(line.text):
-            ordinals.append(line.key)  # record counter, may sit in the label column
+            ordinals.append(line.key)
         elif fields:
             fields[-1].name = f"{fields[-1].name} {line.text}"
     right = sorted(
@@ -376,7 +371,6 @@ def parse_pdf(data: bytes) -> ParsedExtract:
         return ParsedExtract(text=text, licences=(), has_section=False)
     fields, ordinals = _fields(section)
     if not fields:
-        # Layout without a numbered table (value right under its label): text walk.
         return parse_extract(text)
     licences = _build_records(fields, ordinals)
     if not licences:

@@ -1,4 +1,4 @@
-"""Licence matching: department gate, then type rules (spec.md §5.3)."""
+"""Match records to departments and licence types."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ _QUOTES = str.maketrans({"«": '"', "»": '"', "“": '"', "”": '"', "„": '"
 
 
 def normalize(text: str) -> str:
-    """Lowercase, ё→е, unify quotes, collapse whitespace (spec.md §4.4)."""
+    """Normalize text for case-insensitive substring matching."""
     return " ".join(text.translate(_QUOTES).replace("\u00a0", " ").lower().split())
 
 

@@ -1,5 +1,3 @@
-"""Rостранснадзор cards are parsed from recorded HTML without network access."""
-
 from __future__ import annotations
 
 from pathlib import Path

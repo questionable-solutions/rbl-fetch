@@ -1,4 +1,4 @@
-"""Configuration assembly: layouts, includes and the canonical hash (spec.md §4.2, §4.7)."""
+"""Assemble and validate single-file or split YAML configuration."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ PATH_FIELDS: tuple[tuple[str, str], ...] = (
 
 
 class ConfigError(Exception):
-    """Configuration is unusable; the CLI maps it to exit code 2."""
+    """Configuration is unusable."""
 
     def __init__(self, problems: list[str]) -> None:
         super().__init__("; ".join(problems))
@@ -81,7 +81,7 @@ def _read_yaml(path: Path) -> dict[str, Any]:
     except OSError as exc:
         raise ConfigError([f"config_unreadable: {path}: {exc}"]) from exc
     try:
-        data = yaml.load(raw, Loader=_UniqueKeyLoader)  # noqa: S506 - SafeLoader subclass
+        data = yaml.load(raw, Loader=_UniqueKeyLoader)
     except ConfigError:
         raise
     except yaml.YAMLError as exc:
@@ -265,7 +265,7 @@ def load_config(path: str | Path) -> LoadedConfig:
     _resolve_paths(data, root)
     try:
         config = Config.model_validate(data)
-    except Exception as exc:  # pydantic.ValidationError carries a readable tree
+    except Exception as exc:
         raise ConfigError([f"config_invalid: {exc}"]) from exc
     provenance: dict[str, ConfigFile] = {}
     for file in files:
@@ -281,7 +281,7 @@ def load_config(path: str | Path) -> LoadedConfig:
 
 
 def canonical_payload(loaded: LoadedConfig) -> dict[str, Any]:
-    """Canonical form of the resolved configuration (spec.md §4.7)."""
+    """Return the canonical form of the resolved configuration."""
     return _canonical(loaded.config)
 
 
@@ -292,7 +292,7 @@ def apply_filters(
     departments: list[str] | None = None,
     license_types: list[str] | None = None,
 ) -> Config:
-    """Narrow the configuration by CLI filters (spec.md §6.1)."""
+    """Narrow the configuration by company, department and licence type."""
     problems: list[str] = []
     known_companies = {company.id for company in config.companies}
     for company_id in companies or []:

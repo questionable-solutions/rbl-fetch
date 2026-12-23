@@ -1,5 +1,3 @@
-"""Extract parser: real table layout, simple layout and the text fallback (spec.md §5.2)."""
-
 from __future__ import annotations
 
 from pathlib import Path

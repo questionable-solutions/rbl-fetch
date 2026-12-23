@@ -3,5 +3,5 @@ storage:
   egrul_layout: "{company_id}"
   # {department} и {license_type} — двухуровневое дерево; {license_type} требует {department}
   layout: "{company_id}/{department}/{license_type}/{year}"
-  keep: current                  # одна актуальная выписка + archive/; all — каждая (spec.md §7.1)
+  keep: current                  # актуальный документ + archive/; all — каждая версия
   write_manifest: true

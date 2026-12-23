@@ -1,4 +1,4 @@
-"""`fetch` pipeline: EGRUL → PDF → licences → state → event (spec.md §8.1)."""
+"""Fetch EGRUL and registry documents, then update state and events."""
 
 from __future__ import annotations
 
@@ -139,9 +139,7 @@ def _store_egrul(
         number=number,
         date=today,
     )
-    stored, previous = storage.store(
-        directory, payload, ref, None, company.id, changed=changed
-    )
+    stored, previous = storage.store(directory, payload, ref, None, company.id, changed=changed)
     if not stored:
         ref = storage.current(directory) or ref
     return ref, stored, previous
@@ -194,7 +192,7 @@ def _process_company(
     try:
         parsed = parse_pdf(payload)
         text = parsed.text
-    except Exception as exc:  # noqa: BLE001 - any pdfminer/parser failure is reported per company
+    except Exception as exc:
         entry["status"] = "parse_failed"
         entry["errors"].append({"code": "parse_failed", "message": str(exc)})
         return entry, 0
@@ -213,9 +211,7 @@ def _process_company(
 
     number, pages = _extract_meta(text)
     changed = any(change.change != "unchanged" for change in changes)
-    ref, stored, previous_path = _store_egrul(
-        storage, company, payload, number, pages, changed, tz
-    )
+    ref, stored, previous_path = _store_egrul(storage, company, payload, number, pages, changed, tz)
 
     entry["status"] = _status_of(changes, previous is not None)
     missing_required = [

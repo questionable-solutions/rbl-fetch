@@ -1,4 +1,4 @@
-"""Command-line contract for rbl-fetch (spec.md §6)."""
+"""Command-line interface and shell exit codes."""
 
 from __future__ import annotations
 
@@ -11,9 +11,10 @@ from pathlib import Path
 import structlog
 
 from rbl_fetch import __version__
-from rbl_fetch.api import fetch, reconcile
+from rbl_fetch.api import _fetch_scope, _reconcile_scope
 from rbl_fetch.config import ConfigError, load_config
 from rbl_fetch.config.loader import canonical_payload
+from rbl_fetch.results import OperationResult, RunStatus
 
 EXIT_OK = 0
 EXIT_CONFIG = 2
@@ -23,16 +24,28 @@ EXIT_FAILED = 5
 EXIT_MISMATCH = 6
 EXIT_CAPTCHA = 75
 
+EXIT_BY_STATUS = {
+    RunStatus.SUCCESS: EXIT_OK,
+    RunStatus.PARTIAL: EXIT_PARTIAL,
+    RunStatus.MISMATCHES: EXIT_MISMATCH,
+    RunStatus.FAILED: EXIT_FAILED,
+    RunStatus.RETRY_LATER: EXIT_CAPTCHA,
+}
+
+
+def _exit_code(result: OperationResult) -> int:
+    return EXIT_BY_STATUS[result.status]
+
+
 CONFIG_HELP = (
     "path to the YAML configuration: a single file with all sections, "
-    "or a directory (rbl.yaml + one file per section), see spec.md §4.2"
+    "or a directory (rbl.yaml + one file per section)"
 )
 EMIT_HELP = "where to emit the run event (default: both)"
 LOG_LEVEL_HELP = "stderr log level (default: info)"
 
 
 def _add_common_filters(parser: argparse.ArgumentParser) -> None:
-    """Filters shared by ``fetch`` and ``reconcile`` (spec.md §6.1)."""
     parser.add_argument(
         "--company", action="append", default=None, metavar="ID", help="limit to company id(s)"
     )
@@ -90,7 +103,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     reconcile = sub.add_parser(
         "reconcile",
-        help="cross-check expected licences against departmental registries (spec.md §8.2)",
+        help="cross-check expected licences against departmental registries",
     )
     reconcile.add_argument("--config", required=True, help=CONFIG_HELP)
     _add_common_filters(reconcile)
@@ -166,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "validate-config":
             return _validate(args)
         if args.command == "fetch":
-            fetch_result = fetch(
+            fetch_result = _fetch_scope(
                 args.config,
                 companies=args.company,
                 departments=args.department,
@@ -177,9 +190,9 @@ def main(argv: list[str] | None = None) -> int:
                 dry_run=args.dry_run,
                 include_extracts=not args.no_extracts,
             )
-            return fetch_result.exit_code
+            return _exit_code(fetch_result)
         if args.command == "reconcile":
-            reconcile_result = reconcile(
+            reconcile_result = _reconcile_scope(
                 args.config,
                 companies=args.company,
                 departments=args.department,
@@ -189,7 +202,7 @@ def main(argv: list[str] | None = None) -> int:
                 refresh=args.refresh,
                 fail_on_mismatch=args.fail_on_mismatch,
             )
-            return reconcile_result.exit_code
+            return _exit_code(reconcile_result)
     except ConfigError as exc:
         for problem in exc.problems:
             print(f"rbl-fetch: {problem}", file=sys.stderr)

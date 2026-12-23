@@ -60,7 +60,7 @@ def fetch_registry_extracts(
                 document = _document(config, company, licence, rd_id, old, run, result)
                 _check_owner(document, company, old)
                 _store(storage, company, licence, document, old, when, result)
-            except Exception as exc:  # noqa: BLE001 - errors are isolated per licence type
+            except Exception as exc:
                 _error(result, licence, _error_reason(exc), str(exc))
     return result
 
@@ -100,7 +100,7 @@ def _document(
                 )
             finally:
                 result.last_card_at = time.monotonic()
-        except Exception as exc:  # noqa: BLE001 - auto form may fall back to a local PDF
+        except Exception as exc:
             card_error = exc
             if form == "card":
                 raise
