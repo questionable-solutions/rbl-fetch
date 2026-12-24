@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
+
+from rbl_fetch.documents import DocumentStore
 
 Status = Literal["active", "suspended", "terminated", "unknown"]
 
 
 class RegistryUnavailable(Exception):
-    """The source could not be obtained (network, missing file, offline without cache)."""
+    """The source could not be obtained (network, missing file, offline without snapshot)."""
 
 
 class RegistrySchemaMismatch(Exception):
@@ -62,7 +63,7 @@ class PreparedSource:
 @dataclass(frozen=True)
 class RegistryContext:
     inn_scope: frozenset[str]
-    cache_dir: Path
+    store: DocumentStore
     offline: bool
     refresh: bool
     max_bytes: int

@@ -1,14 +1,13 @@
-"""Current document pointers, archives and EGRUL/registry layouts."""
+"""Persistent documents, pointers, archives and configurable layouts."""
 
 from __future__ import annotations
 
 import hashlib
 import json
-import os
 import time
 from dataclasses import dataclass
 from datetime import date, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from rbl_fetch.config.models import Company, QualifiedType, StorageCfg
@@ -45,52 +44,73 @@ def sha256_bytes(payload: bytes) -> str:
 
 
 class Storage:
-    def __init__(self, output_dir: Path, cfg: StorageCfg) -> None:
-        self.output_dir = output_dir
+    def __init__(self, cfg: StorageCfg, *, document_store: DocumentStore | None = None) -> None:
         self.cfg = cfg
-        self.document_store: DocumentStore = build_document_store(output_dir, cfg)
+        self.document_store = document_store or build_document_store(cfg)
 
-    def directory(self, company_id: str, inn: str, licence: QualifiedType, year: int) -> Path:
-        return self.output_dir / self._render(
-            self.cfg.layout, company_id, inn, year, licence=licence
-        )
+    @property
+    def root(self) -> str:
+        return self.document_store.locate("")
 
-    def egrul_directory(self, company: Company, when: datetime) -> Path:
-        return self.output_dir / self._render(
-            self.cfg.egrul_layout, company.id, company.inn, when.year, when=when
-        )
+    def directory(self, company: Company, licence: QualifiedType, year: int) -> PurePosixPath:
+        return PurePosixPath(self._render(self.cfg.layout, company, year, licence=licence))
+
+    def egrul_directory(self, company: Company, when: datetime) -> PurePosixPath:
+        return PurePosixPath(self._render(self.cfg.egrul_layout, company, when.year, when=when))
 
     def _render(
         self,
         layout: str,
-        company_id: str,
-        inn: str,
+        company: Company,
         year: int,
         *,
         licence: QualifiedType | None = None,
         when: datetime | None = None,
     ) -> str:
+        if "{company_name}" in layout and any(char in company.name for char in ("/", "\\", "\0")):
+            raise ValueError(f"company {company.id!r} name contains a path separator or NUL")
         values = {
-            "company_id": company_id,
+            "company_id": company.id,
+            "company_name": company.name,
             "department": licence.department if licence else "",
             "license_type": licence.type_id if licence else "",
             "year": str(year),
             "extract_date": (when.date() if when else date.today()).isoformat(),
-            "inn": inn,
+            "inn": company.inn,
         }
-        return layout.format(**values)
+        rendered = layout.format(**values)
+        parts = rendered.split("/")
+        if (
+            rendered.startswith("/")
+            or "\\" in rendered
+            or any(part in ("", ".", "..") for part in parts)
+        ):
+            raise ValueError(f"unsafe rendered storage layout for company {company.id!r}: {layout}")
+        return rendered
 
-    def relative(self, path: Path) -> str:
-        try:
-            return path.relative_to(self.output_dir).as_posix()
-        except ValueError:
-            return path.as_posix()
+    def document_path(self, path: PurePosixPath) -> str:
+        return self.document_store.locate(path.as_posix())
 
-    def document_path(self, path: Path) -> str:
-        return self.document_store.locate(self.relative(path))
+    def write_json(self, path: str, payload: dict[str, Any]) -> str:
+        location = self.document_store.locate(path)
+        self.document_store.write(
+            location, json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+        )
+        return location
 
-    def current(self, directory: Path) -> ExtractRef | None:
-        payload = self._read_pointer(directory)
+    def read_json(self, path: str) -> dict[str, Any] | None:
+        location = self.document_store.locate(path)
+        if not self.document_store.exists(location):
+            return None
+        payload = json.loads(self.document_store.read(location))
+        return payload if isinstance(payload, dict) else None
+
+    def current(self, directory: PurePosixPath) -> ExtractRef | None:
+        return self._current(directory, self._read_pointer(directory))
+
+    def _current(
+        self, directory: PurePosixPath, payload: dict[str, Any] | None
+    ) -> ExtractRef | None:
         if payload is not None:
             try:
                 ref = self._ref_from_payload(payload["extract"])
@@ -100,15 +120,11 @@ class Storage:
                 pass
         return self._recover(directory)
 
-    def _read_pointer(self, directory: Path) -> dict[str, Any] | None:
-        pointer = directory / CURRENT_NAME
-        if not pointer.is_file():
-            return None
+    def _read_pointer(self, directory: PurePosixPath) -> dict[str, Any] | None:
         try:
-            payload = json.loads(pointer.read_text(encoding="utf-8"))
+            return self.read_json((directory / CURRENT_NAME).as_posix())
         except (OSError, ValueError):
             return None
-        return payload if isinstance(payload, dict) else None
 
     def _ref_from_payload(self, payload: Any) -> ExtractRef:
         if not isinstance(payload, dict):
@@ -123,7 +139,7 @@ class Storage:
         )
 
     def _current_documents(
-        self, directory: Path, payload: dict[str, Any] | None, primary: ExtractRef
+        self, directory: PurePosixPath, payload: dict[str, Any] | None, primary: ExtractRef
     ) -> list[ExtractRef]:
         if payload is None:
             return [primary]
@@ -135,12 +151,11 @@ class Storage:
         except (KeyError, TypeError, ValueError):
             return [primary]
 
-    def _recover(self, directory: Path) -> ExtractRef | None:
-        relative = self.relative(directory)
-        parent = self.document_store.locate(relative)
+    def _recover(self, directory: PurePosixPath) -> ExtractRef | None:
+        parent = self.document_path(directory)
         candidates = [
             item
-            for item in self.document_store.list(relative)
+            for item in self.document_store.list(directory.as_posix())
             if item.location.rsplit("/", 1)[0] == parent
             and (item.location.endswith(".pdf") or item.location.endswith(".card.json"))
         ]
@@ -178,7 +193,7 @@ class Storage:
 
     def store(
         self,
-        directory: Path,
+        directory: PurePosixPath,
         payload: bytes,
         ref: ExtractRef,
         licence: QualifiedType | None,
@@ -186,14 +201,13 @@ class Storage:
         *,
         changed: bool,
     ) -> tuple[bool, str | None]:
-        """Store one document; retained as the simple EGRUL/public API."""
         return self.store_documents(
             directory, {ref.path: payload}, ref, licence, company_id, changed=changed
         )
 
     def store_documents(
         self,
-        directory: Path,
+        directory: PurePosixPath,
         documents: dict[str, bytes],
         ref: ExtractRef,
         licence: QualifiedType | None,
@@ -201,14 +215,12 @@ class Storage:
         *,
         changed: bool,
     ) -> tuple[bool, str | None]:
-        """Store a document set and switch its local current pointer atomically."""
         pointer = self._read_pointer(directory)
-        current = self.current(directory)
+        current = self._current(directory, pointer)
         if current is not None and current.sha256 == ref.sha256:
             return False, None
         if current is not None and not changed and self.cfg.keep == "current":
             return False, None
-        directory.mkdir(parents=True, exist_ok=True)
         previous: str | None = None
         if current is not None and self.cfg.keep == "current":
             previous = self._archive(
@@ -221,7 +233,7 @@ class Storage:
 
     def _write_pointer(
         self,
-        directory: Path,
+        directory: PurePosixPath,
         documents: dict[str, bytes],
         ref: ExtractRef,
         licence: QualifiedType | None,
@@ -249,23 +261,12 @@ class Storage:
             payload.update({"department": licence.department, "license_type": licence.license_type})
         payload["extract"].pop("stored")
         payload["extract"].pop("previous")
-        self._atomic_rename_payload(
-            directory / CURRENT_NAME,
-            json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"),
-        )
+        self.write_json((directory / CURRENT_NAME).as_posix(), payload)
 
-    def _atomic_rename_payload(self, target: Path, payload: bytes) -> None:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        part = target.with_name(target.name + ".part")
-        with part.open("wb") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(part, target)
-
-    def _archive(self, directory: Path, current: list[ExtractRef], primary_path: str) -> str | None:
+    def _archive(
+        self, directory: PurePosixPath, current: list[ExtractRef], primary_path: str
+    ) -> str | None:
         archive_dir = directory / ARCHIVE_DIR
-        archive_dir.mkdir(parents=True, exist_ok=True)
         primary_previous: str | None = None
         for ref in current:
             if not self.document_store.exists(ref.path):

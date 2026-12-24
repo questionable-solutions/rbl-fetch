@@ -1,0 +1,8 @@
+storage:
+  kind: filesystem
+  output_root: /data
+  egrul_layout: "{company_name}"
+  # Имя компании сохраняется точно, включая ООО, кавычки и пробелы.
+  layout: "{company_name}/{department}/{license_type}/{year}"
+  keep: current                  # актуальный документ + archive/; all — каждая версия
+  write_manifest: true

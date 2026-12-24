@@ -15,13 +15,13 @@ from rbl_fetch import (
     reconcile_department,
     reconcile_type,
 )
-from rbl_fetch.config import LoadedConfig
+from rbl_fetch.config import ConfigError, LoadedConfig
 from rbl_fetch.config.models import S3Cfg, StorageCfg
 from rbl_fetch.pipeline import FetchSettings, RunResult
 from rbl_fetch.reconcile import ReconcileResult, ReconcileSettings
 from rbl_fetch.results import RetryLaterError, RunFailedError
 
-CONFIG = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
+CONFIG = Path(__file__).resolve().parents[2] / "examples" / "config" / "single.yaml"
 
 
 def capture_fetch(monkeypatch: pytest.MonkeyPatch, exit_code: int = 0) -> dict[str, Any]:
@@ -132,44 +132,45 @@ def test_reconcile_company_optionally_limits_type(monkeypatch: pytest.MonkeyPatc
 def test_operation_overrides_are_resolved_per_call(monkeypatch: pytest.MonkeyPatch) -> None:
     captured = capture_fetch(monkeypatch)
     client = RblClient.from_config(CONFIG)
-    output_dir = Path("/tmp/one-off")
-    storage = StorageCfg(kind="s3", s3=S3Cfg(bucket="one-off-documents"))
+    output_root = Path("/tmp/one-off")
 
     client.fetch_egrul(
         "company-a",
-        output_dir=output_dir,
-        storage=storage,
-        egrul_layout="custom/{company_id}",
+        output_root=output_root,
+        egrul_layout="custom/{company_name}",
         dry_run=True,
     )
     first = captured["settings"]
-    assert first.output_dir == output_dir
-    assert first.storage.egrul_layout == "custom/{company_id}"
-    assert first.storage.kind == "s3"
-    assert first.storage.s3 == S3Cfg(bucket="one-off-documents")
+    assert first.storage.output_root == output_root
+    assert first.storage.egrul_layout == "custom/{company_name}"
     assert first.dry_run is True
 
     client.fetch_all()
 
     second = captured["settings"]
-    assert second.output_dir == Path("/data")
-    assert second.storage.egrul_layout == "{company_id}"
+    assert second.storage.output_root == Path("/data")
+    assert second.storage.egrul_layout == "{company_name}"
     assert second.dry_run is False
 
+    storage = StorageCfg(kind="s3", s3=S3Cfg(bucket="one-off-documents"))
+    client.fetch_egrul("company-a", storage=storage)
+    assert captured["settings"].storage == storage
+    with pytest.raises(ConfigError, match="only valid for filesystem"):
+        client.fetch_egrul("company-a", storage=storage, output_root=output_root)
 
-def test_reconcile_overrides_control_state_cache_and_reports(
+
+def test_reconcile_overrides_control_storage_and_behaviour(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     captured = capture_reconcile(monkeypatch)
     client = RblClient.from_config(CONFIG)
+    output_root = tmp_path / "state"
 
     client.reconcile_license(
         "company-a",
         "rostrans.prr_port",
-        output_dir=Path("/tmp/state"),
-        cache_dir=Path("/tmp/cache"),
-        report_dir=Path("/tmp/reports"),
-        events_dir=Path("/tmp/events"),
+        output_root=output_root,
         offline=False,
         refresh=True,
         fail_on_mismatch=True,
@@ -179,10 +180,7 @@ def test_reconcile_overrides_control_state_cache_and_reports(
     )
 
     settings = captured["settings"]
-    assert settings.output_dir == Path("/tmp/state")
-    assert settings.cache_dir == Path("/tmp/cache")
-    assert settings.report_dir == Path("/tmp/reports")
-    assert settings.events_dir == Path("/tmp/events")
+    assert settings.storage.output_root == output_root
     assert settings.offline is False
     assert settings.refresh is True
     assert settings.fail_on_mismatch is True

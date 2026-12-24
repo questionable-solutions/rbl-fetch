@@ -1,4 +1,4 @@
-"""Assemble and validate single-file or split YAML configuration."""
+"""Load and validate a YAML file or a recursive YAML directory."""
 
 from __future__ import annotations
 
@@ -13,23 +13,7 @@ import yaml
 from rbl_fetch.config.models import Company, Config, company_type_refs
 from rbl_fetch.config.models import Department as DepartmentCfg
 
-SECTION_NAMES = (
-    "run",
-    "egrul",
-    "storage",
-    "events",
-    "reconcile",
-    "companies",
-    "license_types",
-)
-ROOT_NAMES = ("rbl.yaml", "config.yaml")
-REQUIRED_SECTIONS = ("run", "events", "companies", "license_types")
-PATH_FIELDS: tuple[tuple[str, str], ...] = (
-    ("run", "output_dir"),
-    ("events", "path"),
-    ("reconcile", "cache_dir"),
-    ("reconcile", "report_dir"),
-)
+REQUIRED_SECTIONS = ("run", "storage", "companies", "license_types")
 
 
 class ConfigError(Exception):
@@ -95,114 +79,65 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _read_section_file(path: Path, section: str) -> Any:
-    payload = _read_yaml(path)
-    if list(payload) != [section]:
-        raise ConfigError(
-            [
-                f"config_section_mismatch: {path.name} must contain exactly the "
-                f"{section!r} key, got {list(payload)}"
-            ]
-        )
-    if "include" in payload:
-        raise ConfigError([f"config_nested_include: {path.name}"])
-    return payload[section]
+def _record_origins(
+    value: Any, *, source: Path, origins: dict[str, Path], prefix: str
+) -> None:
+    origins[prefix] = source
+    if isinstance(value, dict):
+        for key, child in value.items():
+            path = f"{prefix}.{key}"
+            _record_origins(child, source=source, origins=origins, prefix=path)
 
 
-def _collect_includes(root_path: Path, data: dict[str, Any], *, scan_dir: bool) -> dict[str, Path]:
-    """Explicit includes; in a split directory also the conventionally named section files."""
-    raw = data.pop("include", {}) or {}
-    if not isinstance(raw, dict):
-        raise ConfigError(["config_invalid_include: include must be a mapping"])
-    includes: dict[str, Path] = {}
-    for key, value in raw.items():
-        if key not in SECTION_NAMES:
-            raise ConfigError([f"config_unknown_section: include has unknown section {key!r}"])
-        if key in data:
-            raise ConfigError([f"config_duplicate_section: {key!r} is both inline and included"])
-        includes[key] = (root_path.parent / str(value)).resolve()
-    if not scan_dir or not root_path.parent.is_dir():
-        return includes
-    unknown: list[str] = []
-    for child in sorted(root_path.parent.glob("*.yaml")):
-        if child.name == root_path.name or child.resolve() in includes.values():
+def _merge(
+    target: dict[str, Any],
+    incoming: dict[str, Any],
+    *,
+    source: Path,
+    origins: dict[str, Path],
+    prefix: str = "",
+) -> None:
+    for key, value in incoming.items():
+        path = f"{prefix}.{key}" if prefix else str(key)
+        if key not in target:
+            target[key] = value
+            _record_origins(value, source=source, origins=origins, prefix=path)
             continue
-        if child.stem in SECTION_NAMES and child.stem not in includes:
-            if child.stem in data:
-                raise ConfigError(
-                    [
-                        f"config_duplicate_section: {child.stem!r} is inline "
-                        f"and also present as {child.name}"
-                    ]
-                )
-            includes[child.stem] = child
-        elif child.stem not in SECTION_NAMES:
-            unknown.append(child.name)
-    if unknown:
+        current = target[key]
+        if isinstance(current, dict) and isinstance(value, dict):
+            _merge(current, value, source=source, origins=origins, prefix=path)
+            continue
+        if path == "companies" and isinstance(current, list) and isinstance(value, list):
+            current.extend(value)
+            continue
+        previous = origins.get(path, source)
         raise ConfigError(
-            [
-                f"config_unknown_section_file: {name} (known: {', '.join(SECTION_NAMES)})"
-                for name in unknown
-            ]
+            [f"config_conflicting_value: {path!r} is defined in {previous} and {source}"]
         )
-    return includes
 
 
 def _assemble(path: Path) -> tuple[dict[str, Any], list[Path], str]:
-    """Return merged sections, every file that was read, and the layout name."""
-    if path.is_dir():
-        roots = [path / name for name in ROOT_NAMES if (path / name).is_file()]
-        if len(roots) > 1:
-            raise ConfigError(["config_ambiguous_root: both rbl.yaml and config.yaml are present"])
-        if roots:
-            root_path = roots[0]
-            data = _read_yaml(root_path)
-            files = [root_path]
-            layout = "split"
-        else:
-            data = {}
-            files = []
-            layout = "convention"
-            section_files = {
-                child.stem: child
-                for child in sorted(path.glob("*.yaml"))
-                if child.stem in SECTION_NAMES
-            }
-            unknown = [
-                child.name for child in path.glob("*.yaml") if child.stem not in SECTION_NAMES
-            ]
-            if unknown:
-                raise ConfigError(
-                    [
-                        f"config_unknown_section_file: {name} (known: {', '.join(SECTION_NAMES)})"
-                        for name in unknown
-                    ]
-                )
-            for section, section_path in section_files.items():
-                data[section] = _read_section_file(section_path, section)
-                files.append(section_path)
-            return data, files, layout
-    else:
-        data = _read_yaml(path)
-        files = [path]
-        layout = "single"
-
-    includes = _collect_includes(files[0], data, scan_dir=path.is_dir())
-    for section, section_path in includes.items():
-        data[section] = _read_section_file(section_path, section)
-        files.append(section_path)
-    if path.is_dir():
-        layout = "split"
-    return data, files, layout
+    if path.is_file():
+        return _read_yaml(path), [path], "single"
+    files = sorted(
+        child
+        for child in path.rglob("*")
+        if child.is_file() and child.suffix.lower() in (".yaml", ".yml")
+    )
+    if not files:
+        raise ConfigError([f"config_no_yaml: {path}"])
+    data: dict[str, Any] = {}
+    origins: dict[str, Path] = {}
+    for file in files:
+        _merge(data, _read_yaml(file), source=file, origins=origins)
+    return data, files, "directory"
 
 
 def _resolve_paths(data: dict[str, Any], base: Path) -> None:
-    for section, field in PATH_FIELDS:
-        block = data.get(section)
-        if not isinstance(block, dict) or block.get(field) is None:
-            continue
-        value = Path(str(block[field])).expanduser()
-        block[field] = value if value.is_absolute() else (base / value)
+    storage = data.get("storage")
+    if isinstance(storage, dict) and storage.get("output_root") is not None:
+        value = Path(str(storage["output_root"])).expanduser()
+        storage["output_root"] = value if value.is_absolute() else base / value
     license_types = data.get("license_types")
     if isinstance(license_types, dict):
         for department in license_types.values():
@@ -218,6 +153,23 @@ def _resolve_paths(data: dict[str, Any], base: Path) -> None:
                 value = Path(str(extract["path"])).expanduser()
                 if not value.is_absolute():
                     extract["path"] = base / value
+
+
+def _reject_legacy(data: dict[str, Any]) -> None:
+    run = data.get("run")
+    if isinstance(run, dict) and "output_dir" in run:
+        raise ConfigError(["config_legacy_key: run.output_dir moved to storage.output_root"])
+    if "events" in data:
+        raise ConfigError(
+            ["config_legacy_key: events was removed; events are stored under storage root"]
+        )
+    reconcile = data.get("reconcile")
+    if isinstance(reconcile, dict):
+        for key in ("cache_dir", "report_dir"):
+            if key in reconcile:
+                raise ConfigError(
+                    [f"config_legacy_key: reconcile.{key} was removed; use storage root"]
+                )
 
 
 def _canonical(config: Config) -> dict[str, Any]:
@@ -242,26 +194,27 @@ def _canonical(config: Config) -> dict[str, Any]:
 
 
 def _hash(config: Config) -> str:
-    payload = {"config": _canonical(config), "tool": "rbl-fetch", "schema": 2}
+    payload = {"config": _canonical(config), "tool": "rbl-fetch", "schema": 3}
     blob = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
 def load_config(path: str | Path) -> LoadedConfig:
-    """Load, merge and validate a configuration in either layout."""
+    """Load, merge and validate an explicit YAML file or directory."""
+    if not str(path).strip():
+        raise ConfigError(["config_path_required: pass an explicit YAML file or directory"])
     target = Path(path).expanduser()
     if not target.exists():
         raise ConfigError([f"config_not_found: {target}"])
     data, files, layout = _assemble(target)
-    if layout == "convention":
-        data.setdefault("version", 2)
     version = data.get("version")
-    if version != 2:
-        raise ConfigError([f"config_version_unsupported: version {version!r}, supported: 2"])
+    if version != 3:
+        raise ConfigError([f"config_version_unsupported: version {version!r}, supported: 3"])
+    _reject_legacy(data)
     missing = [name for name in REQUIRED_SECTIONS if name not in data]
     if missing:
         raise ConfigError([f"config_missing_section: {', '.join(missing)}"])
-    root = (files[0].parent if files else target).resolve()
+    root = target.resolve() if target.is_dir() else target.parent.resolve()
     _resolve_paths(data, root)
     try:
         config = Config.model_validate(data)

@@ -1,9 +1,10 @@
+version: 3
+
 run:
-  output_dir: /data
   emit: both                     # stdout | file | both
   dry_run: false
   timezone: Asia/Vladivostok     # только для имён файлов и логов
-  user_agent: "rbl-fetch/0.5 (+licensing@example.com)"
+  user_agent: "rbl-fetch/0.6 (+licensing@example.com)"
   rate_limit:
     min_interval_s: 3.0          # пауза между компаниями
     jitter_s: 2.0                # случайная добавка, чтобы не бить в сервис залпом
