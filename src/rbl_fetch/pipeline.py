@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import os
 import random
 import re
 import secrets
@@ -11,7 +9,6 @@ import time
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -41,7 +38,6 @@ from rbl_fetch.state import (
     diff,
     load_state,
     save_state,
-    state_path,
     timestamp,
 )
 from rbl_fetch.storage import ExtractRef, Storage, sha256_bytes
@@ -60,8 +56,6 @@ class RunResult:
 
 @dataclass(frozen=True)
 class FetchSettings:
-    output_dir: Path
-    events_dir: Path
     emit_mode: EmitMode
     dry_run: bool
     run: RunCfg
@@ -174,7 +168,6 @@ def _process_company(
     company: Company,
     licences: list[QualifiedType],
     settings: FetchSettings,
-    state_dir: Path,
     run_id: str,
     tz: ZoneInfo,
     *,
@@ -194,7 +187,7 @@ def _process_company(
         "storage": [],
         "errors": [],
     }
-    previous = load_state(state_path(state_dir, company.id))
+    previous = load_state(storage, company.id)
     state = previous or CompanyState(company_id=company.id, inn=company.inn, ogrn=company.ogrn)
 
     if include_egrul:
@@ -299,14 +292,11 @@ def _process_company(
             entry["status"] = "changed"
 
     if include_egrul or (extracted is not None and extracted.stored):
-        save_state(state_path(state_dir, company.id), state)
+        save_state(storage, state)
     return entry, 0
 
 
-def _write_manifest(output_dir: Path, event: dict[str, Any]) -> Path:
-    target = output_dir / "_manifests" / f"{event['run_id']}.json"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    part = target.with_name(target.name + ".part")
+def _write_manifest(storage: Storage, event: dict[str, Any]) -> str:
     manifest = {
         "run_id": event["run_id"],
         "companies": [
@@ -318,12 +308,15 @@ def _write_manifest(output_dir: Path, event: dict[str, Any]) -> Path:
             for company in event["companies"]
         ],
     }
-    with part.open("w", encoding="utf-8") as handle:
-        json.dump(manifest, handle, ensure_ascii=False, indent=2)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(part, target)
-    return target
+    return storage.write_json(f"_manifests/{event['run_id']}.json", manifest)
+
+
+def _storage_root(cfg: StorageCfg) -> str:
+    if cfg.output_root is not None:
+        return cfg.output_root.as_posix()
+    assert cfg.s3 is not None
+    prefix = cfg.s3.prefix.strip("/")
+    return f"s3://{cfg.s3.bucket}/{prefix}" if prefix else f"s3://{cfg.s3.bucket}"
 
 
 def run_fetch(
@@ -339,12 +332,11 @@ def run_fetch(
         raise ValueError("a fetch operation must include EGRUL or registry extracts")
     config = loaded.config
     run = settings.run
-    out = settings.output_dir
+    root = _storage_root(settings.storage)
     run_id = _run_id()
     started = timestamp(run.timezone)
     tz = ZoneInfo(run.timezone)
     companies = [company for company in config.companies if company.enabled]
-    state_dir = out / "_state"
 
     if settings.dry_run:
         plan: list[dict[str, Any]] = [
@@ -373,15 +365,15 @@ def run_fetch(
             "mode": "fetch",
             "operation": operation,
             "dry_run": True,
-            "output_dir": str(out),
+            "storage_root": root,
             "plan": plan,
         }
-        print(f"rbl-fetch: dry-run, {len(plan)} companies, output_dir={out}")
+        print(f"rbl-fetch: dry-run, {len(plan)} companies, storage_root={root}")
         for item in plan:
             print(f"  {item['company_id']} ({item['inn']}): {', '.join(item['license_types'])}")
         return RunResult(event=event, exit_code=0)
 
-    storage = Storage(out, settings.storage)
+    storage = Storage(settings.storage)
     entries: list[dict[str, Any]] = []
     warnings: list[dict[str, str]] = []
     bucket = {name: 0 for name in ("ok", "changed", "skipped", "failed", "partial")}
@@ -397,7 +389,6 @@ def run_fetch(
                 company,
                 licences,
                 settings,
-                state_dir,
                 run_id,
                 tz,
                 include_egrul=include_egrul,
@@ -453,13 +444,13 @@ def run_fetch(
     written = emit(
         event,
         mode="fetch",
-        events_dir=settings.events_dir,
+        storage=storage,
         emit_mode=settings.emit_mode,
         stdout=True,
     )
     artifacts = [str(written)] if written else []
     if settings.storage.write_manifest:
-        artifacts.append(str(_write_manifest(out, event)))
+        artifacts.append(_write_manifest(storage, event))
     if refused:
         return RunResult(event=event, exit_code=refused, artifacts=artifacts)
     code = _exit_code(bucket, len(companies))

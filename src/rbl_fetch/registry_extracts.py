@@ -225,7 +225,7 @@ def _store(
     when: datetime,
     result: RegistryExtractionResult,
 ) -> None:
-    directory = storage.directory(company.id, company.inn, licence, when.year)
+    directory = storage.directory(company, licence, when.year)
     refs = [ref for ref in company.registry_refs if ref.license_type == licence.license_type]
     if len(refs) > 1:
         directory = directory / "refs" / quote(document.rd_id, safe="")

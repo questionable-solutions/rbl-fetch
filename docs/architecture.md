@@ -20,7 +20,7 @@ Python / CLI / Airflow
           ├── extract.py    текст и координаты PDF
           ├── state.py      состояние и diff
           ├── storage.py    layout, current, архив
-          ├── documents.py  файловый/S3 backend документов
+          ├── documents.py  файловый/S3 backend всех артефактов
           └── events.py     события
 ```
 
@@ -38,9 +38,9 @@ Python / CLI / Airflow
 | `reconcile.py` | `ReconcileSettings`, подготовка источников, вердикты и отчёты |
 | `results.py` | Статусы, summary и исключения результата |
 | `planning.py` | Типы и компании ведомства без Airflow |
-| `config/` | Схема Pydantic, single/split/include, канонический хэш |
-| `documents.py` | Операции с содержимым документов |
-| `storage.py` | Локальные указатели, архив, retention и layout |
+| `config/` | Схема Pydantic, рекурсивное объединение YAML, канонический хэш |
+| `documents.py` | Единые filesystem/S3-операции постоянных артефактов |
+| `storage.py` | Указатели, архив, retention, layout и JSON в общем backend |
 | `registries/` | Контракт и адаптеры источников |
 | `cli.py` | Аргументы и числовые коды shell |
 
@@ -66,11 +66,12 @@ Python / CLI / Airflow
 
 Правила источника находятся в адаптере. Правила сравнения и вердикты не дублируются в адаптерах.
 `RegistryExtractAdapter.extract` возвращает нормализованный документ, а общий слой проверяет
-владельца и пишет его. Хранилище документов не отвечает за локальное состояние и события.
+владельца и пишет его. Общий backend отвечает и за документы, и за состояние, события, отчёты,
+манифесты и snapshot.
 
 Только fetch меняет документы и `_state`. Reconcile читает baseline и сохранённые карточки, но может
-писать snapshot cache, событие и отчёт. Эффективный `output_dir` определяет читаемый state;
-`cache_dir` и `report_dir` не зависят от исходного пути после разрешения настроек.
+писать snapshot, событие и отчёт. Эффективный `storage.output_root` определяет filesystem root;
+для S3 тем же назначением обладают bucket/prefix.
 
 ## Добавление ведомства
 

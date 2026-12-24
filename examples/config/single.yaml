@@ -1,15 +1,14 @@
-# rbl-fetch — пример конфигурации, раскладка single (все разделы в одном файле).
-# Схема — docs/configuration.md; эквивалентная раскладка split — config/split/.
+# Передавайте этот файл явно: --config examples/config/single.yaml.
+# Эквивалентный каталог: --config examples/config/split.
 # Реквизиты в примере — заглушки: перед запуском заполнить реальные ИНН/ОГРН.
 
-version: 2
+version: 3
 
 run:
-  output_dir: /data
   emit: both                     # stdout | file | both
   dry_run: false
   timezone: Asia/Vladivostok     # только для имён файлов и логов
-  user_agent: "rbl-fetch/0.5 (+licensing@example.com)"
+  user_agent: "rbl-fetch/0.6 (+licensing@example.com)"
   rate_limit:
     min_interval_s: 3.0          # пауза между компаниями
     jitter_s: 2.0                # случайная добавка, чтобы не бить в сервис залпом
@@ -30,21 +29,15 @@ egrul:
 
 storage:
   kind: filesystem
-  egrul_layout: "{company_id}"
-  # {department} и {license_type} — двухуровневое дерево; {license_type} требует {department}
-  layout: "{company_id}/{department}/{license_type}/{year}"
+  output_root: /data
+  egrul_layout: "{company_name}"
+  # Имя компании сохраняется точно, включая ООО, кавычки и пробелы.
+  layout: "{company_name}/{department}/{license_type}/{year}"
   keep: current                  # актуальный документ + archive/; all — каждая версия
   write_manifest: true
 
-events:
-  path: /data/_events
-  format: json                   # один документ на прогон
-  schema_version: 3
-
 # Предварительная сверка с ведомственными реестрами.
 reconcile:
-  cache_dir: /data/_registries
-  report_dir: /data/_reconcile
   lag_grace_days: 10             # 5 рабочих дней на передачу в ЕГРЮЛ + запас
   snapshot_max_bytes: 314572800  # 300 МБ: РКН XML целиком больше, поэтому потоково
   download_timeout_s: 600

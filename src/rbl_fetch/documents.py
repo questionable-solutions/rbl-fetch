@@ -1,4 +1,4 @@
-"""Document-only storage adapters for local files and S3-compatible services."""
+"""Persistent artifact adapters for local files and S3-compatible services."""
 
 from __future__ import annotations
 
@@ -35,15 +35,15 @@ class DocumentStore(Protocol):
 
 
 class FileSystemStore:
-    def __init__(self, output_dir: Path) -> None:
-        self.output_dir = output_dir
+    def __init__(self, output_root: Path) -> None:
+        self.output_root = output_root
 
     def _path(self, location: str) -> Path:
         path = Path(location)
-        return path if path.is_absolute() else self.output_dir / path
+        return path if path.is_absolute() else self.output_root / path
 
     def locate(self, relative_path: str) -> str:
-        return relative_path
+        return (self.output_root / Path(relative_path)).as_posix()
 
     def exists(self, location: str) -> bool:
         return self._path(location).is_file()
@@ -74,16 +74,10 @@ class FileSystemStore:
         if not root.is_dir():
             return []
         return [
-            DocumentInfo(location=self._location(path), modified_at=path.stat().st_mtime)
+            DocumentInfo(location=path.as_posix(), modified_at=path.stat().st_mtime)
             for path in root.rglob("*")
             if path.is_file() and not path.name.endswith(".part")
         ]
-
-    def _location(self, path: Path) -> str:
-        try:
-            return path.relative_to(self.output_dir).as_posix()
-        except ValueError:
-            return path.as_posix()
 
 
 class S3Store:
@@ -161,8 +155,9 @@ class S3Store:
         return documents
 
 
-def build_document_store(output_dir: Path, cfg: StorageCfg) -> DocumentStore:
+def build_document_store(cfg: StorageCfg) -> DocumentStore:
     if cfg.kind == "s3":
         assert cfg.s3 is not None
         return S3Store(cfg.s3)
-    return FileSystemStore(output_dir)
+    assert cfg.output_root is not None
+    return FileSystemStore(cfg.output_root)

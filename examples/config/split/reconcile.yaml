@@ -1,7 +1,5 @@
 # Предварительная сверка с ведомственными реестрами.
 reconcile:
-  cache_dir: /data/_registries
-  report_dir: /data/_reconcile
   lag_grace_days: 10             # 5 рабочих дней на передачу в ЕГРЮЛ + запас
   snapshot_max_bytes: 314572800  # 300 МБ: РКН XML целиком больше, поэтому потоково
   download_timeout_s: 600

@@ -4,7 +4,13 @@
 
 Установите пакет в среду workers или разместите исходники в `include/` и добавьте `include/rbl-fetch/src` в `PYTHONPATH`. Airflow не входит в зависимости `rbl-fetch`.
 
-Локальный `output_dir` должен быть общим или постоянным для fetch- и reconcile-workers: состояние, события, указатели, отчёты и кэш остаются на файловой системе даже при хранении документов в S3.
+Все постоянные данные используют общий `storage`. Для filesystem `output_root` должен находиться на
+общем постоянном томе fetch- и reconcile-workers. Для S3 документы, state, указатели, события,
+отчёты и snapshot находятся в bucket, поэтому локальный диск пода между задачами не требуется.
+
+При `KubernetesExecutor` каждая задача может получить новый под. После fetch следующий reconcile
+читает baseline из общего backend, а `offline` использует сохранённый там snapshot. Временные файлы
+парсера не участвуют в передаче состояния.
 
 На workers также нужны Russian Trusted Root CA и актуальные промежуточные сертификаты Минцифры. TLS-проверка не отключается.
 
@@ -17,7 +23,12 @@
 - TaskFlow-задачу `fetch_registry_extract` для одной карточки без ЕГРЮЛ;
 - задачи, возвращающие `OperationResult.summary` с `run_id`, `operation`, статусом и artifacts в XCom.
 
-Скопируйте файл в DAG-каталог. Путь к конфигу общего DAG задаётся переменной `RBL_FETCH_CONFIG`.
+Скопируйте файл в DAG-каталог. Явный путь к конфигу общего DAG обязательно задаётся переменной
+`RBL_FETCH_CONFIG`; неявного `config/local.yaml` нет:
+
+```bash
+export RBL_FETCH_CONFIG=/srv/rbl/config
+```
 
 ```python
 from rbl_taskflow import build_department_dag
@@ -63,7 +74,7 @@ def reconcile_company_a() -> dict:
     return result.summary
 ```
 
-Готовая задача одиночной выписки принимает `config_path`, `company`, `license_type` и необязательный `rd_id`. Она не создаёт EGRUL-запросов. Для собственной передачи `output_dir` и других override используйте ручную задачу и соответствующий метод клиента.
+Готовая задача одиночной выписки принимает `config_path`, `company`, `license_type` и необязательный `rd_id`. Она не создаёт EGRUL-запросов. Для собственной передачи `output_root` или полного `storage` используйте ручную задачу и соответствующий метод клиента.
 
 Расписания fetch и reconcile независимы. Если сверка должна использовать только что полученное состояние, установите её позже или добавьте собственную явную cross-DAG зависимость.
 

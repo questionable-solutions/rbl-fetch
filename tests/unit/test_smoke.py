@@ -7,7 +7,7 @@ import pytest
 from rbl_fetch import __version__
 from rbl_fetch.cli import EXIT_MISMATCH, EXIT_OK, build_parser, main
 
-CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
+CONFIG_DIR = Path(__file__).resolve().parents[2] / "examples" / "config"
 
 
 def test_version_is_semver_like() -> None:
@@ -26,7 +26,7 @@ def test_mismatch_exit_code_is_reserved() -> None:
 
 
 def test_validate_config_accepts_both_layouts(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["validate-config", "--config", str(CONFIG_DIR / "example.yaml")]) == EXIT_OK
+    assert main(["validate-config", "--config", str(CONFIG_DIR / "single.yaml")]) == EXIT_OK
     assert main(["validate-config", "--config", str(CONFIG_DIR / "split")]) == EXIT_OK
     output = capsys.readouterr().out
     hashes = [line for line in output.splitlines() if line.startswith("config_sha256:")]
@@ -48,9 +48,9 @@ def test_fetch_dry_run_plans_without_network(
         [
             "fetch",
             "--config",
-            str(CONFIG_DIR / "example.yaml"),
+            str(CONFIG_DIR / "single.yaml"),
             "--dry-run",
-            "--output",
+            "--output-root",
             str(tmp_path),
         ]
     )
@@ -69,7 +69,7 @@ def test_reconcile_flags_are_accepted() -> None:
         [
             "reconcile",
             "--config",
-            "config/split/",
+            "examples/config/split/",
             "--department",
             "fstec",
             "--license-type",
@@ -77,14 +77,8 @@ def test_reconcile_flags_are_accepted() -> None:
             "--refresh",
             "--offline",
             "--fail-on-mismatch",
-            "--output",
+            "--output-root",
             "/tmp/state",
-            "--cache",
-            "/tmp/cache",
-            "--report",
-            "/tmp/report",
-            "--events",
-            "/tmp/events",
         ]
     )
     assert args.command == "reconcile"
@@ -93,21 +87,24 @@ def test_reconcile_flags_are_accepted() -> None:
     assert args.refresh is True
     assert args.offline is True
     assert args.fail_on_mismatch is True
-    assert args.output == "/tmp/state"
-    assert args.cache == "/tmp/cache"
-    assert args.report == "/tmp/report"
-    assert args.events == "/tmp/events"
+    assert args.output_root == "/tmp/state"
+
+
+@pytest.mark.parametrize("flag", ["--output", "--cache", "--report", "--events"])
+def test_removed_path_flags_are_rejected(flag: str) -> None:
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["reconcile", "--config", "cfg", flag, "/tmp/old"])
 
 
 def test_extract_only_validates_scope_and_rd_id() -> None:
     with pytest.raises(SystemExit):
-        main(["fetch", "--config", "config/example.yaml", "--extract-only"])
+        main(["fetch", "--config", "examples/config/single.yaml", "--extract-only"])
     with pytest.raises(SystemExit):
-        main(["fetch", "--config", "config/example.yaml", "--rd-id", "1100000000"])
+        main(["fetch", "--config", "examples/config/single.yaml", "--rd-id", "1100000000"])
 
 
 def test_fetch_accepts_department_filter() -> None:
     args = build_parser().parse_args(
-        ["fetch", "--config", "config/example.yaml", "--department", "rkn"]
+        ["fetch", "--config", "examples/config/single.yaml", "--department", "rkn"]
     )
     assert args.department == ["rkn"]
