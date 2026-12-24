@@ -14,13 +14,16 @@ plugins:
   - search
 markdown_extensions:
   - admonition
+  - attr_list
   - pymdownx.superfences
   - toc:
       permalink: true
 nav:
   - Обзор: index.md
   - Быстрый старт: quickstart.md
+  - Концепции и глоссарий: concepts.md
   - Операции и результаты: operations.md
+  - Python API: api.md
   - Конфигурация: configuration.md
   - Airflow: airflow.md
   - Хранение документов: storage.md

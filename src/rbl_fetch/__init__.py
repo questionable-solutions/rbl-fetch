@@ -8,6 +8,7 @@ from rbl_fetch.api import (
     reconcile_department,
     reconcile_type,
 )
+from rbl_fetch.client import RblClient
 from rbl_fetch.planning import DepartmentPlan, LicenseTypePlan, department_plan
 from rbl_fetch.results import (
     OperationError,
@@ -23,6 +24,7 @@ __all__ = [
     "OperationError",
     "OperationResult",
     "RetryLaterError",
+    "RblClient",
     "RunFailedError",
     "RunStatus",
     "__version__",

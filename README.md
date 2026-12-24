@@ -3,29 +3,46 @@
 Библиотека и CLI для выписок ЕГРЮЛ с УКЭП, карточек ведомственных реестров и сверки лицензий.
 Документы сохраняются локально или в S3. Airflow подключается отдельно через TaskFlow.
 
-## Быстрый пример
+## Одна выписка реестра
 
 ```python
-from rbl_fetch import fetch_company
+from pathlib import Path
+from rbl_fetch import RblClient
 
-result = fetch_company("config/local.yaml", "company-a")
+rbl = RblClient.from_config("config/local.yaml")
+
+result = rbl.fetch_registry_extract(
+    company_id="company-a",
+    license_type="rostrans.prr_port",
+    rd_id="1100000000",
+    output_dir=Path("/srv/rbl/one-off"),
+)
 result.raise_for_failure()
-
-print(result.status)
 print(result.summary)
 ```
 
-Один вызов получает одну компанию: PDF ЕГРЮЛ, изменения лицензий и настроенные выписки реестров.
-Результат содержит понятный статус, полное событие и ссылки на артефакты. Для работы с ним не нужно
-знать числовые коды CLI.
+Вызов получает одну карточку реестра для одной компании и типа лицензии. Он не скачивает ЕГРЮЛ и
+не обходит остальные лицензии. `output_dir` и другие аргументы переопределяют настройки только для
+этого вызова; конфигурация клиента остаётся источником значений по умолчанию.
 
-Другие явные операции: `fetch_all`, `reconcile_company`, `reconcile_type`, `reconcile_department`.
+## Две независимые концепции
+
+- **fetch** получает первичные документы и обновляет состояние. `fetch_egrul(company_id)` работает
+  с одним PDF ЕГРЮЛ компании, а `fetch_registry_extract(company_id, license_type)` — с одной
+  ведомственной выпиской. PDF ЕГРЮЛ всегда относится ко всей компании и содержит все её лицензии.
+- **reconcile** сравнивает уже сохранённое состояние ЕГРЮЛ с реестром.
+  `reconcile_license(company_id, license_type)` возвращает один вердикт, событие и отчёт. Сверка
+  может обновить кэш снапшота, но не меняет документы и состояние.
+
+`fetch_company`, `fetch_all`, `reconcile_company`, `reconcile_type` и `reconcile_department` —
+составные операции для нескольких документов или компаний. Их состав и побочные эффекты описаны в
+документации.
 
 ## Установка и проверка
 
 ```bash
-pip install .          # файловое хранение
-pip install '.[s3]'    # дополнительно S3
+pip install .
+pip install '.[s3]'
 
 rbl-fetch validate-config --config config/local.yaml
 ```
@@ -41,15 +58,17 @@ make docs-serve
 
 ## Документация
 
-- [Быстрый старт и минимальный конфиг](docs/quickstart.md)
-- [Операции, границы работы и статусы](docs/operations.md)
-- [Airflow и фабрика ведомственных DAG](docs/airflow.md)
-- [Конфигурация](docs/configuration.md)
-- [Файловое и S3-хранение](docs/storage.md)
-- [События, состояние и вердикты](docs/events.md)
-- [Источники данных](docs/sources.md)
-- [Архитектура](docs/architecture.md)
-- [Разработка и зависимости](docs/development.md)
+- [Быстрый старт](docs/quickstart.md) — установка, минимальный конфиг и первые вызовы.
+- [Концепции и глоссарий](docs/concepts.md) — предметная область, состояние, источники и хранение.
+- [Операции](docs/operations.md) — атомарность, составные вызовы, переопределения и CLI.
+- [Python API](docs/api.md) — клиент, функции совместимости, результаты, ошибки и DAG-планирование.
+- [Конфигурация](docs/configuration.md) — все разделы YAML и правила ссылок.
+- [Источники данных](docs/sources.md) — ЕГРЮЛ, snapshot/lookup и адаптеры ведомств.
+- [Хранение](docs/storage.md) — файловая система, S3, layout, current и архив.
+- [События и состояние](docs/events.md) — поля событий, вердикты, отчёты и state.
+- [Airflow](docs/airflow.md) — готовый DAG и фабрика ведомственных DAG.
+- [Архитектура](docs/architecture.md) — модули и направление зависимостей.
+- [Разработка](docs/development.md) — зависимости, тесты и сборка.
 
 Эталонные конфиги: [single](config/example.yaml) и [split](config/split/). Реальные реквизиты,
 выписки и выгрузки реестров в репозиторий не попадают.

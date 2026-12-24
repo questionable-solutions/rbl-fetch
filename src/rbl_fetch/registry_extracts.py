@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, cast
+from urllib.parse import quote
 
 from rbl_fetch.config.models import Company, Config, QualifiedType, RegistryExtractCfg, RunCfg
 from rbl_fetch.matching import normalize
@@ -40,28 +41,55 @@ def fetch_registry_extracts(
     previous: CompanyState | None,
     run: RunCfg,
     when: datetime,
+    *,
+    rd_id: str | None = None,
+    extract: RegistryExtractCfg | None = None,
+    required: bool = False,
 ) -> RegistryExtractionResult:
-    """Extract every configured registry reference, isolating failures by type."""
     result = RegistryExtractionResult()
     for licence in licences:
         registry = config.license_types[licence.department].registry
-        if not registry.extract.enabled:
+        extract_cfg = extract or registry.extract
+        if not required and not extract_cfg.enabled:
             continue
         refs = [
             ref.rd_id for ref in company.registry_refs if ref.license_type == licence.license_type
         ]
-        if not refs and registry.extract.form == "card":
+        if not refs and rd_id is None and extract_cfg.form == "card":
             _error(result, licence, "rd_id_missing", "registry reference with rd_id is missing")
             continue
-        old = previous.registry_by_type.get(licence.license_type) if previous else None
-        rd_ids: list[str | None] = list(refs) or [None]
-        for rd_id in rd_ids:
+        old_items = [
+            item
+            for item in (previous.registry_extracts if previous else [])
+            if item.license_type == licence.license_type and (rd_id is None or item.rd_id == rd_id)
+        ]
+        rd_ids: list[str | None] = [rd_id] if rd_id is not None else list(refs) or [None]
+        for selected_rd_id in rd_ids:
+            old = next(
+                (item for item in old_items if item.rd_id == (selected_rd_id or "")),
+                old_items[0] if len(old_items) == 1 else None,
+            )
             try:
-                document = _document(config, company, licence, rd_id, old, run, result)
+                document = _document(
+                    config,
+                    company,
+                    licence,
+                    selected_rd_id,
+                    old,
+                    run,
+                    result,
+                    extract_cfg,
+                )
                 _check_owner(document, company, old)
                 _store(storage, company, licence, document, old, when, result)
             except Exception as exc:
-                _error(result, licence, _error_reason(exc), str(exc))
+                _error(
+                    result,
+                    licence,
+                    _error_reason(exc),
+                    str(exc),
+                    rd_id=selected_rd_id,
+                )
     return result
 
 
@@ -73,9 +101,10 @@ def _document(
     old: StoredRegistryExtract | None,
     run: RunCfg,
     result: RegistryExtractionResult,
+    extract: RegistryExtractCfg,
 ) -> ExtractDocument:
     registry = config.license_types[licence.department].registry
-    form = registry.extract.form
+    form = extract.form
     card_error: Exception | None = None
     if form in ("card", "auto"):
         try:
@@ -104,8 +133,8 @@ def _document(
             card_error = exc
             if form == "card":
                 raise
-    if registry.extract.path is not None:
-        return _pdf_document(company, licence, registry.extract, old, result)
+    if extract.path is not None:
+        return _pdf_document(company, licence, extract, old, result, rd_id)
     if card_error:
         raise card_error
     raise ValueError("extract_file_missing: registry.extract.path is not configured")
@@ -117,6 +146,7 @@ def _pdf_document(
     cfg: RegistryExtractCfg,
     old: StoredRegistryExtract | None,
     result: RegistryExtractionResult,
+    rd_id: str | None,
 ) -> ExtractDocument:
     assert cfg.path is not None
     pattern = f"{company.inn}_{licence.department}_{licence.type_id}*.pdf"
@@ -149,7 +179,7 @@ def _pdf_document(
         document_form="pdf",
         inn=company.inn,
         ogrn=company.ogrn,
-        rd_id=old.rd_id if old else "",
+        rd_id=(old.rd_id if old and old.rd_id else rd_id or ""),
         erul=old.erul if old else None,
         series=None,
         number=old.number if old else None,
@@ -196,6 +226,9 @@ def _store(
     result: RegistryExtractionResult,
 ) -> None:
     directory = storage.directory(company.id, company.inn, licence, when.year)
+    refs = [ref for ref in company.registry_refs if ref.license_type == licence.license_type]
+    if len(refs) > 1:
+        directory = directory / "refs" / quote(document.rd_id, safe="")
     stem = f"{company.inn}_{licence.department}_{licence.type_id}_{when.date().isoformat()}"
     card_location = storage.document_path(directory / f"{stem}.card.json")
     suffix = "card.html" if document.document_form == "card" else "pdf"
@@ -305,14 +338,19 @@ def _error_reason(exc: Exception) -> str:
 
 
 def _error(
-    result: RegistryExtractionResult, licence: QualifiedType, reason: str, message: str
+    result: RegistryExtractionResult,
+    licence: QualifiedType,
+    reason: str,
+    message: str,
+    *,
+    rd_id: str | None = None,
 ) -> None:
     result.errors.append({"code": reason, "message": f"{licence.license_type}: {message}"})
     result.entries.append(
         {
             "license_type": licence.license_type,
             "document_form": None,
-            "rd_id": None,
+            "rd_id": rd_id,
             "erul": None,
             "status": "unknown",
             "status_caption": None,

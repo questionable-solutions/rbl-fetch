@@ -77,6 +77,14 @@ def test_reconcile_flags_are_accepted() -> None:
             "--refresh",
             "--offline",
             "--fail-on-mismatch",
+            "--output",
+            "/tmp/state",
+            "--cache",
+            "/tmp/cache",
+            "--report",
+            "/tmp/report",
+            "--events",
+            "/tmp/events",
         ]
     )
     assert args.command == "reconcile"
@@ -85,6 +93,17 @@ def test_reconcile_flags_are_accepted() -> None:
     assert args.refresh is True
     assert args.offline is True
     assert args.fail_on_mismatch is True
+    assert args.output == "/tmp/state"
+    assert args.cache == "/tmp/cache"
+    assert args.report == "/tmp/report"
+    assert args.events == "/tmp/events"
+
+
+def test_extract_only_validates_scope_and_rd_id() -> None:
+    with pytest.raises(SystemExit):
+        main(["fetch", "--config", "config/example.yaml", "--extract-only"])
+    with pytest.raises(SystemExit):
+        main(["fetch", "--config", "config/example.yaml", "--rd-id", "1100000000"])
 
 
 def test_fetch_accepts_department_filter() -> None:

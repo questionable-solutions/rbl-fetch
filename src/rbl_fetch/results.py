@@ -25,6 +25,7 @@ class OperationResult:
     def summary(self) -> dict[str, Any]:
         return {
             "run_id": self.event.get("run_id"),
+            "operation": self.event.get("operation"),
             "status": self.status.value,
             "totals": self.event.get("totals", {}),
             "artifacts": self.artifacts,

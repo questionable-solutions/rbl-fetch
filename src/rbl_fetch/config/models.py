@@ -38,7 +38,6 @@ class Section(BaseModel):
 class RateLimit(Section):
     min_interval_s: float = Field(default=3.0, ge=2.0)
     jitter_s: float = Field(default=2.0, ge=0.0)
-    max_companies_per_run: int = Field(default=200, ge=1, le=1000)
 
 
 class Retries(Section):
@@ -52,13 +51,6 @@ class Timeouts(Section):
     read_s: float = Field(default=60.0, ge=5.0, le=300.0)
 
 
-class Signature(Section):
-    verify: bool = False
-    verifier: Literal["cryptopro", "pdfsig", "command"] | None = None
-    command: str | None = None
-    require_valid: bool = False
-
-
 class RunCfg(Section):
     output_dir: Path
     emit: Literal["stdout", "file", "both"] = "both"
@@ -68,8 +60,6 @@ class RunCfg(Section):
     rate_limit: RateLimit = RateLimit()
     retries: Retries = Retries()
     timeouts: Timeouts = Timeouts()
-    captcha_policy: Literal["pause_and_exit"] = "pause_and_exit"
-    signature: Signature = Signature()
     retention_days: int = Field(default=730, ge=30)
 
 
@@ -123,20 +113,16 @@ class EventsCfg(Section):
     path: Path
     format: Literal["json"] = "json"
     schema_version: Literal[3] = 3
-    emit_to_stdout: bool = True
-    include_unchanged: bool = False
 
 
 class ReconcileCfg(Section):
     cache_dir: Path | None = None
     report_dir: Path | None = None
     lag_grace_days: int = Field(default=10, ge=1, le=365)
-    snapshot_max_age_h: int = Field(default=36, ge=6, le=168)
     snapshot_max_bytes: int = Field(default=314_572_800, ge=1_000_000)
     download_timeout_s: float = Field(default=600.0, ge=30.0, le=1800.0)
     offline: bool = False
     fail_on_mismatch: bool = False
-    include_unchanged: bool = True
     emit: Literal["stdout", "file", "both"] = "both"
 
 
@@ -144,8 +130,6 @@ class RegistryExtractCfg(Section):
     enabled: bool = False
     form: Literal["auto", "card", "pdf"] = "auto"
     path: Path | None = None
-    refresh_h: int = Field(default=24, ge=1, le=168)
-    max_age_h: int = Field(default=72, ge=1, le=8760)
 
 
 class RegistryCfg(Section):

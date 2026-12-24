@@ -9,11 +9,10 @@ run:
   emit: both                     # stdout | file | both
   dry_run: false
   timezone: Asia/Vladivostok     # только для имён файлов и логов
-  user_agent: "rbl-fetch/0.3 (+licensing@example.com)"
+  user_agent: "rbl-fetch/0.5 (+licensing@example.com)"
   rate_limit:
     min_interval_s: 3.0          # пауза между компаниями
     jitter_s: 2.0                # случайная добавка, чтобы не бить в сервис залпом
-    max_companies_per_run: 200
   retries:
     attempts: 3
     backoff_s: 2.0
@@ -21,12 +20,6 @@ run:
   timeouts:
     connect_s: 10
     read_s: 60
-  captcha_policy: pause_and_exit # единственная допустимая политика в v1
-  signature:
-    verify: false                # true требует внешнего ГОСТ-провайдера
-    verifier: null               # "cryptopro" | "pdfsig" | "command"
-    command: null                # например: "/usr/local/bin/verify-ukep {pdf} {sig}"
-    require_valid: false         # true = не принимать PDF без валидной подписи
   retention_days: 730
 
 egrul:
@@ -47,20 +40,16 @@ events:
   path: /data/_events
   format: json                   # один документ на прогон
   schema_version: 3
-  emit_to_stdout: true
-  include_unchanged: false       # в событие fetch только изменения и ошибки
 
 # Предварительная сверка с ведомственными реестрами.
 reconcile:
   cache_dir: /data/_registries
   report_dir: /data/_reconcile
   lag_grace_days: 10             # 5 рабочих дней на передачу в ЕГРЮЛ + запас
-  snapshot_max_age_h: 36
   snapshot_max_bytes: 314572800  # 300 МБ: РКН XML целиком больше, поэтому потоково
   download_timeout_s: 600
   offline: false
   fail_on_mismatch: false        # true → расхождения дают код 5 (жёсткий гейт в DAG)
-  include_unchanged: true        # в отчёт попадают и match
   emit: both
 
 # Список компаний группы. id — стабильный слаг для путей и state.
@@ -124,7 +113,7 @@ license_types:
         required: false
 
   rostrans:
-    title: "Ространснадзор" 
+    title: "Ространснадзор"
     authority_any: ["Ространснадзор", "транспортному надзору"]
     url: "https://rostransnadzor.gov.ru/"
     registry:
@@ -133,8 +122,6 @@ license_types:
       extract:
         enabled: true
         form: auto
-        refresh_h: 24
-        max_age_h: 72
     types:
       auto:
         title: "Перевозки пассажиров автобусами"

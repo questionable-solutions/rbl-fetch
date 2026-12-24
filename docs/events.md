@@ -5,6 +5,7 @@
 События `fetch` и `reconcile` имеют `schema_version: 3` и содержат:
 
 - `run_id`;
+- `operation` — точное имя атомарной или составной операции;
 - `tool{name,version}`;
 - `mode`;
 - `started_at`, `finished_at`;
@@ -21,7 +22,7 @@
 Для каждой компании:
 
 - `company_id`, `inn`, `ogrn`;
-- `status`: `new`, `no_changes`, `changed`, `not_found`, `missing_required`, `partial`, `captcha_required`, `fetch_failed`, `parse_failed`, `signature_invalid`, `skipped`;
+- `status`: `new`, `no_changes`, `changed`, `not_found`, `missing_required`, `partial`, `captcha_required`, `fetch_failed`, `parse_failed`, `skipped`;
 - `extract` — единственный PDF ЕГРЮЛ с `path`, `sha256`, `bytes`, `pages`, `number`, `date`, `stored`, `previous`;
 - `licenses[]` — изменения с полным `license_type`, текущей и прежней записью;
 - `registry_extracts[]` — форма документа, `rd_id`, ЕРУЛ, статус, версия, изменение, путь, хэш, `stored`, `previous`, `stale`;
@@ -30,7 +31,8 @@
 - `unmatched[]` — записи, не отобранные правилами, с причиной;
 - `errors[]`.
 
-`change` лицензии: `appeared`, `changed`, `disappeared`, `unchanged`. `unchanged` попадает в событие при `events.include_unchanged: true`.
+`change` лицензии: `appeared`, `changed`, `disappeared`, `unchanged`. В событие включаются все
+записи текущего scope; отбор неизменных записей относится к потребителю события.
 
 `registry_extracts[].change`: `appeared`, `changed`, `unchanged`, `unavailable`. Ошибка получения не подменяет предыдущий документ.
 
@@ -45,20 +47,24 @@
 - `licenses[]` с отпечатком записи, первым/последним наблюдением и `active`/`gone`;
 - `registry_extracts[]` с реквизитами, статусом, версией и ссылкой на документ.
 
+Если сначала вызван `fetch_registry_extract`, `last_extract` и `last_run_id` равны `null`: baseline
+ЕГРЮЛ ещё не существует. Последующий `fetch_egrul` заполняет их и сохраняет карточки. Обновление
+одной `(license_type, rd_id)` не меняет другие ссылки.
+
 Отпечаток лицензии вычисляется из `number|issued_at|valid_to|activity|authority` после нормализации. Статус ведомства хранится отдельно от наличия записи в ЕГРЮЛ.
 
 Состояние пишет только fetch. Сверка его читает. При filtered-запуске типы вне scope сохраняются.
 
 [Пример состояния](https://github.com/questionable-solutions/rbl-fetch/blob/main/examples/state.example.json) и [указателя current.json](https://github.com/questionable-solutions/rbl-fetch/blob/main/examples/current.example.json).
 
-## Событие `reconcile`
+## Событие `reconcile` {: #reconcile-event }
 
 Дополнительно содержит:
 
 - `registries[]` — адаптер, источник, `ok`/`stale`/`unavailable`/`schema_mismatch`, хэш и дата снапшота, число записей и ошибки;
 - `by_verdict` — количество каждого вердикта;
 - `companies[].status` — `ok`, `no_baseline`, `mismatch`, `partial`, `skipped`, `failed`;
-- `licenses[]` — вердикт, `numbers_relation`, блоки `registry` и `egrul`, примечания и ошибки.
+- `licenses[]` — вердикт, `numbers_relation`, `rd_id` для выбранной карточки, блоки `registry` и `egrul`, примечания и ошибки.
 
 Вердикты:
 
@@ -79,7 +85,7 @@
 
 ## Отчёт и манифест
 
-Сверка создаёт `_reconcile/<year>/<month>/<run_id>.json` и CSV с UTF-8 BOM и разделителем `;`: `company_id`, `inn`, `license_type`, `verdict`, номера, статус реестра и примечания.
+Сверка создаёт `<report_dir>/<year>/<month>/<run_id>.json` и CSV с UTF-8 BOM и разделителем `;`: `company_id`, `inn`, `license_type`, `rd_id`, `verdict`, номера, статус реестра и примечания. Каталог по умолчанию — `_reconcile`. Эффективный `emit_mode` одновременно управляет файлом события и этой парой отчётов.
 
 Fetch создаёт `_manifests/<run_id>.json` с картой компаний, выписки ЕГРЮЛ и артефактов реестров.
 

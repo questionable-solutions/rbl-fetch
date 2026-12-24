@@ -48,8 +48,6 @@ license_types:
       extract:
         enabled: true
         form: auto
-        refresh_h: 24
-        max_age_h: 72
     types:
       auto:
         title: "Перевозки пассажиров автобусами"

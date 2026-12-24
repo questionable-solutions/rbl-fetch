@@ -135,10 +135,6 @@ class CompanyState:
     def by_type(self) -> dict[str, StoredLicence]:
         return {item.license_type: item for item in self.licences}
 
-    @property
-    def registry_by_type(self) -> dict[str, StoredRegistryExtract]:
-        return {item.license_type: item for item in self.registry_extracts}
-
     def as_json(self) -> dict[str, Any]:
         return {
             "schema_version": SCHEMA_VERSION,
@@ -232,23 +228,23 @@ def load_state(path: Path) -> CompanyState | None:
         )
         for item in payload.get("registry_extracts", [])
     ]
+    last_extract = payload.get("last_extract")
     return CompanyState(
         company_id=payload["company_id"],
         inn=payload.get("inn", ""),
         ogrn=payload.get("ogrn"),
         last_run_id=payload.get("last_run_id"),
-        last_extract=_parse_extract(payload.get("last_extract")),
-        stored=bool(payload.get("last_extract", {}).get("stored", True)),
+        last_extract=_parse_extract(last_extract),
+        stored=bool(last_extract.get("stored", True)) if isinstance(last_extract, dict) else False,
         licences=licences,
         registry_extracts=registry_extracts,
     )
 
 
-def save_state(path: Path, state: CompanyState, extract: ExtractRef, stored: bool) -> None:
-    state.last_extract = extract
-    state.stored = stored
+def save_state(path: Path, state: CompanyState) -> None:
     payload = state.as_json()
-    payload["last_extract"] = extract.as_event(stored=stored, previous=None)
+    if state.last_extract is not None:
+        payload["last_extract"] = state.last_extract.as_event(stored=state.stored, previous=None)
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(path.name + ".part")
     with part.open("w", encoding="utf-8") as handle:

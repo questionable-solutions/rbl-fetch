@@ -16,7 +16,7 @@ import structlog
 
 from rbl_fetch import __version__
 from rbl_fetch.config.loader import LoadedConfig
-from rbl_fetch.config.models import Company, QualifiedType, resolve_types
+from rbl_fetch.config.models import Company, QualifiedType, ReconcileCfg, RunCfg, resolve_types
 from rbl_fetch.events import EmitMode, emit, envelope
 from rbl_fetch.matching import match_types, numbers_relation
 from rbl_fetch.registries import AdapterNotImplemented, build_adapter
@@ -52,7 +52,6 @@ VERDICTS = (
     "no_egrul_state",
     "not_checked",
 )
-STATUS_ORDER = {"failed": 0, "mismatch": 1, "partial": 2, "no_baseline": 3, "skipped": 4, "ok": 5}
 
 
 @dataclass
@@ -60,6 +59,20 @@ class ReconcileResult:
     event: dict[str, Any]
     exit_code: int
     artifacts: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class ReconcileSettings:
+    output_dir: Path
+    cache_dir: Path
+    report_dir: Path
+    events_dir: Path
+    emit_mode: EmitMode
+    offline: bool
+    refresh: bool
+    fail_on_mismatch: bool
+    run: RunCfg
+    reconcile: ReconcileCfg
 
 
 @dataclass
@@ -161,12 +174,10 @@ def _prepare_registries(
     config: LoadedConfig,
     departments: list[str],
     inn_scope: frozenset[str],
-    *,
-    offline: bool,
-    refresh: bool,
+    settings: ReconcileSettings,
 ) -> tuple[dict[str, PreparedRegistry], list[dict[str, Any]]]:
     cfg = config.config
-    cache_dir = cfg.reconcile.cache_dir or (cfg.run.output_dir / "_registries")
+    cache_dir = settings.cache_dir
     prepared: dict[str, PreparedRegistry] = {}
     entries: list[dict[str, Any]] = []
     for department_id in departments:
@@ -177,11 +188,11 @@ def _prepare_registries(
         ctx = RegistryContext(
             inn_scope=inn_scope,
             cache_dir=cache_dir,
-            offline=offline,
-            refresh=refresh,
-            max_bytes=registry.max_bytes or cfg.reconcile.snapshot_max_bytes,
-            timeout_s=cfg.reconcile.download_timeout_s,
-            user_agent=cfg.run.user_agent,
+            offline=settings.offline,
+            refresh=settings.refresh,
+            max_bytes=registry.max_bytes or settings.reconcile.snapshot_max_bytes,
+            timeout_s=settings.reconcile.download_timeout_s,
+            user_agent=settings.run.user_agent,
             refresh_h=registry.refresh_h,
             max_age_h=registry.max_age_h,
         )
@@ -242,16 +253,18 @@ def _company_result(
     prepared: dict[str, PreparedRegistry],
     state: CompanyState | None,
     *,
-    today: date,
+    rd_id: str | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     rows: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
     verdicts: list[str] = []
     unavailable = False
+    has_baseline = state is not None and state.last_extract is not None
     for licence in licences:
         entry: dict[str, Any] = {
             "license_type": licence.license_type,
             "department": licence.department,
+            "rd_id": rd_id,
             "verdict": "not_checked",
             "required": licence.required,
             "numbers_relation": None,
@@ -271,12 +284,23 @@ def _company_result(
                 "from_state_run_id": state.last_run_id if state else None,
             }
         registry = prepared.get(licence.department)
-        stored_extract = state.registry_by_type.get(licence.license_type) if state else None
+        stored_extracts = [
+            item
+            for item in (state.registry_extracts if state else [])
+            if item.license_type == licence.license_type and (rd_id is None or item.rd_id == rd_id)
+        ]
+        stored_extract = stored_extracts[-1] if stored_extracts else None
         if registry is None and stored_extract is not None and state is not None:
+            entry["rd_id"] = stored_extract.rd_id
             record = _record_from_extract(stored_extract)
-            stored_verdict, stored_relation, stored_note = _verdict(
-                [record], egrul_licence, grace_days=licence.lag_grace_days
-            )
+            if has_baseline:
+                stored_verdict, stored_relation, stored_note = _verdict(
+                    [record], egrul_licence, grace_days=licence.lag_grace_days
+                )
+            else:
+                stored_verdict = "no_egrul_state"
+                stored_relation = None
+                stored_note = "состояния ЕГРЮЛ нет: сверка без базы"
             entry.update(
                 {
                     "verdict": stored_verdict,
@@ -323,7 +347,7 @@ def _company_result(
         verdict: str
         relation: str | None
         note: str | None
-        if state is None:
+        if not has_baseline:
             verdict = "no_egrul_state"
             relation = None
             note = "состояния ЕГРЮЛ нет: сверка без базы"
@@ -347,13 +371,11 @@ def _company_result(
         verdicts.append(verdict)
         rows.append(entry)
 
-    if "failed" in verdicts:
-        status = "failed"
-    elif any(verdict in MISMATCH_VERDICTS for verdict in verdicts):
+    if any(verdict in MISMATCH_VERDICTS for verdict in verdicts):
         status = "mismatch"
     elif unavailable or "not_checked" in verdicts:
         status = "partial"
-    elif state is None:
+    elif not has_baseline:
         status = "no_baseline"
     else:
         status = "ok"
@@ -389,6 +411,7 @@ def _write_report(
             "company_id",
             "inn",
             "license_type",
+            "rd_id",
             "verdict",
             "registry_number",
             "egrul_number",
@@ -405,6 +428,7 @@ def _write_report(
                     company["company_id"],
                     company["inn"],
                     row["license_type"],
+                    row.get("rd_id") or "",
                     row["verdict"],
                     registry.get("number") or "",
                     egrul.get("number") or "",
@@ -419,23 +443,14 @@ def _write_report(
 
 def run_reconcile(
     loaded: LoadedConfig,
+    settings: ReconcileSettings,
     *,
-    report_dir: Path | None = None,
-    events_dir: Path | None = None,
-    emit_mode: EmitMode | None = None,
-    offline: bool | None = None,
-    refresh: bool = False,
-    fail_on_mismatch: bool | None = None,
+    operation: str,
+    rd_id: str | None = None,
 ) -> ReconcileResult:
     config = loaded.config
-    events = events_dir or config.events.path
-    mode: EmitMode = emit_mode or config.reconcile.emit
-    is_offline = config.reconcile.offline if offline is None else offline
-    gate = config.reconcile.fail_on_mismatch if fail_on_mismatch is None else fail_on_mismatch
-    reports = report_dir or config.reconcile.report_dir or (config.run.output_dir / "_reconcile")
     run_id = _run_id()
-    started = timestamp(config.run.timezone)
-    today = datetime.now(ZoneInfo(config.run.timezone)).date()
+    started = timestamp(settings.run.timezone)
     companies = [company for company in config.companies if company.enabled]
     inn_scope = frozenset(company.inn for company in companies)
     departments = sorted(
@@ -446,9 +461,7 @@ def run_reconcile(
             if licence.department in config.license_types
         }
     )
-    prepared, registry_entries = _prepare_registries(
-        loaded, departments, inn_scope, offline=is_offline, refresh=refresh
-    )
+    prepared, registry_entries = _prepare_registries(loaded, departments, inn_scope, settings)
 
     payload_companies: list[dict[str, Any]] = []
     by_verdict = {verdict: 0 for verdict in VERDICTS}
@@ -476,9 +489,9 @@ def run_reconcile(
             )
     for company in companies:
         licences = resolve_types(config, company)
-        state = load_state(state_path(config.run.output_dir / "_state", company.id))
-        company_payload, rows = _company_result(company, licences, prepared, state, today=today)
-        if state is None:
+        state = load_state(state_path(settings.output_dir / "_state", company.id))
+        company_payload, rows = _company_result(company, licences, prepared, state, rd_id=rd_id)
+        if state is None or state.last_extract is None:
             warnings.append(
                 {"code": "no_egrul_state", "message": f"{company.id}: состояния ЕГРЮЛ нет"}
             )
@@ -489,7 +502,7 @@ def run_reconcile(
         payload_companies.append(company_payload)
         log.info("reconcile.company", company_id=company.id, status=company_payload["status"])
 
-    finished = timestamp(config.run.timezone)
+    finished = timestamp(settings.run.timezone)
     event = envelope(
         run_id=run_id,
         version=__version__,
@@ -500,6 +513,7 @@ def run_reconcile(
     )
     event.update(
         {
+            "operation": operation,
             "registries": registry_entries,
             "totals": totals,
             "by_verdict": by_verdict,
@@ -508,19 +522,22 @@ def run_reconcile(
         }
     )
     report_paths: list[Path] = []
-    if config.reconcile.emit in ("file", "both"):
-        report_paths = _write_report(reports, run_id, event, payload_companies, started)
-    written = emit(event, mode="reconcile", events_dir=events, emit_mode=mode, stdout=True)
+    if settings.emit_mode in ("file", "both"):
+        report_paths = _write_report(settings.report_dir, run_id, event, payload_companies, started)
+    written = emit(
+        event,
+        mode="reconcile",
+        events_dir=settings.events_dir,
+        emit_mode=settings.emit_mode,
+        stdout=True,
+    )
     artifacts = [str(path) for path in ([written] if written else []) + report_paths]
 
     had_errors = any(registry["status"] in ("unavailable",) for registry in registry_entries)
-    failed = totals["failed"]
-    if failed and failed == totals["companies"]:
-        code = 5
-    elif failed or had_errors:
+    if had_errors:
         code = 4
     elif totals["mismatch"] or totals["partial"]:
-        code = 5 if gate else 6
+        code = 5 if settings.fail_on_mismatch else 6
     else:
         code = 0
     return ReconcileResult(event=event, exit_code=code, artifacts=artifacts)
