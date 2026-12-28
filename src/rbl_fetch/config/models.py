@@ -14,7 +14,15 @@ DEPT_ID = r"^[a-z][a-z0-9_]{1,23}$"
 INN_RE = re.compile(r"^\d{10}(\d{2})?$")
 OGRN_RE = re.compile(r"^(\d{13}|\d{15})$")
 PLACEHOLDERS = re.compile(r"\{([a-z_]+)\}")
-KNOWN_PLACEHOLDERS = {"company_id", "department", "license_type", "year", "extract_date", "inn"}
+KNOWN_PLACEHOLDERS = {
+    "company_id",
+    "company_name",
+    "department",
+    "license_type",
+    "year",
+    "extract_date",
+    "inn",
+}
 
 AdapterName = Literal[
     "none",
@@ -52,7 +60,6 @@ class Timeouts(Section):
 
 
 class RunCfg(Section):
-    output_dir: Path
     emit: Literal["stdout", "file", "both"] = "both"
     dry_run: bool = False
     timezone: str = "UTC"
@@ -79,6 +86,7 @@ class S3Cfg(Section):
 
 class StorageCfg(Section):
     kind: Literal["filesystem", "s3"] = "filesystem"
+    output_root: Path | None = None
     s3: S3Cfg | None = None
     egrul_layout: str = "{company_id}"
     layout: str = "{company_id}/{department}/{license_type}/{year}"
@@ -94,14 +102,18 @@ class StorageCfg(Section):
             unknown = names - KNOWN_PLACEHOLDERS
             if unknown:
                 raise ValueError(f"unknown {field_name} placeholders: {sorted(unknown)}")
-            if "company_id" not in names:
-                raise ValueError(f"{field_name} must contain {{company_id}}")
+            if not names & {"company_id", "company_name"}:
+                raise ValueError(f"{field_name} must contain {{company_id}} or {{company_name}}")
         names = set(PLACEHOLDERS.findall(self.layout))
         if "license_type" in names and "department" not in names:
             raise ValueError("layout with {license_type} requires {department}")
         egrul_names = set(PLACEHOLDERS.findall(self.egrul_layout))
         if egrul_names & {"department", "license_type"}:
             raise ValueError("egrul_layout cannot contain department or license_type")
+        if self.kind == "filesystem" and self.output_root is None:
+            raise ValueError("storage.output_root is required for kind: filesystem")
+        if self.kind == "s3" and self.output_root is not None:
+            raise ValueError("storage.output_root is only valid for kind: filesystem")
         if self.kind == "s3" and self.s3 is None:
             raise ValueError("storage.s3 is required for kind: s3")
         if self.kind == "filesystem" and self.s3 is not None:
@@ -109,15 +121,7 @@ class StorageCfg(Section):
         return self
 
 
-class EventsCfg(Section):
-    path: Path
-    format: Literal["json"] = "json"
-    schema_version: Literal[3] = 3
-
-
 class ReconcileCfg(Section):
-    cache_dir: Path | None = None
-    report_dir: Path | None = None
     lag_grace_days: int = Field(default=10, ge=1, le=365)
     snapshot_max_bytes: int = Field(default=314_572_800, ge=1_000_000)
     download_timeout_s: float = Field(default=600.0, ge=30.0, le=1800.0)
@@ -236,11 +240,10 @@ class Company(Section):
 
 
 class Config(Section):
-    version: Literal[2]
+    version: Literal[3]
     run: RunCfg
     egrul: EgrulCfg = EgrulCfg()
-    storage: StorageCfg = StorageCfg()
-    events: EventsCfg
+    storage: StorageCfg
     reconcile: ReconcileCfg = ReconcileCfg()
     companies: Annotated[list[Company], Field(min_length=1)]
     license_types: Annotated[dict[str, Department], Field(min_length=1)]
@@ -287,6 +290,15 @@ class Config(Section):
                         f"{registry_ref.rd_id}"
                     )
                 seen_rd_ids.add(key)
+        layouts = (self.storage.layout, self.storage.egrul_layout)
+        if any("{company_name}" in layout and "{company_id}" not in layout for layout in layouts):
+            names = [company.name for company in self.companies]
+            duplicates = sorted({name for name in names if names.count(name) > 1})
+            if duplicates:
+                raise ValueError(
+                    "company names must be unique when company_name is used without "
+                    f"company_id in storage layout: {duplicates}"
+                )
         return self
 
 

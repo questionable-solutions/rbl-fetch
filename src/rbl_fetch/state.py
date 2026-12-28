@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 import hashlib
-import json
-import os
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 from rbl_fetch.matching import normalize
-from rbl_fetch.storage import ExtractRef
+from rbl_fetch.storage import ExtractRef, Storage
 
 SCHEMA_VERSION = 3
 
@@ -168,8 +165,8 @@ class Change:
         }
 
 
-def state_path(state_dir: Path, company_id: str) -> Path:
-    return state_dir / f"{company_id}.json"
+def state_path(company_id: str) -> str:
+    return f"_state/{company_id}.json"
 
 
 def _parse_extract(payload: dict[str, Any] | None) -> ExtractRef | None:
@@ -185,10 +182,10 @@ def _parse_extract(payload: dict[str, Any] | None) -> ExtractRef | None:
     )
 
 
-def load_state(path: Path) -> CompanyState | None:
-    if not path.is_file():
+def load_state(storage: Storage, company_id: str) -> CompanyState | None:
+    payload = storage.read_json(state_path(company_id))
+    if payload is None:
         return None
-    payload = json.loads(path.read_text(encoding="utf-8"))
     if payload.get("schema_version") not in (2, SCHEMA_VERSION):
         raise ValueError(f"unsupported state schema: {payload.get('schema_version')!r}")
     licences = [
@@ -241,17 +238,11 @@ def load_state(path: Path) -> CompanyState | None:
     )
 
 
-def save_state(path: Path, state: CompanyState) -> None:
+def save_state(storage: Storage, state: CompanyState) -> None:
     payload = state.as_json()
     if state.last_extract is not None:
         payload["last_extract"] = state.last_extract.as_event(stored=state.stored, previous=None)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(path.name + ".part")
-    with part.open("w", encoding="utf-8") as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=2)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(part, path)
+    storage.write_json(state_path(state.company_id), payload)
 
 
 def diff(

@@ -6,7 +6,7 @@
 pip install .
 ```
 
-Для документов в S3:
+Для хранения в S3:
 
 ```bash
 pip install '.[s3]'
@@ -19,14 +19,16 @@ Airflow устанавливается отдельно. Для разработ
 Создайте `config/local.yaml` с реальными реквизитами компании:
 
 ```yaml
-version: 2
+version: 3
 
 run:
-  output_dir: ./data
-  user_agent: "rbl-fetch/0.5 (+licensing@example.com)"
+  user_agent: "rbl-fetch/0.6 (+licensing@example.com)"
 
-events:
-  path: ./data/_events
+storage:
+  kind: filesystem
+  output_root: ./data
+  egrul_layout: "{company_name}"
+  layout: "{company_name}/{department}/{license_type}/{year}"
 
 companies:
   - id: company-a
@@ -46,13 +48,19 @@ license_types:
         activity_all: ["техническая защита конфиденциальной информации"]
 ```
 
-Относительные пути разрешаются от каталога конфигурации. Заглушечный ИНН нельзя использовать для
-реального запроса.
+Все постоянные данные попадут в `./data`, а каталог компании будет называться `ООО «Пример»` с
+сохранением пробелов и кавычек. Относительные пути разрешаются от каталога конфигурации. Заглушечный
+ИНН нельзя использовать для реального запроса.
+
+Путь к конфигурации всегда указывается явно:
 
 ```bash
 rbl-fetch validate-config --config config/local.yaml
 rbl-fetch fetch --config config/local.yaml --dry-run
 ```
+
+Можно передать каталог вместо файла. Тогда рекурсивно загрузятся все его `.yaml` и `.yml`, а имена
+файлов и подкаталогов не будут иметь значения. См. [Конфигурацию](configuration.md#formats).
 
 ## Создать клиент
 
@@ -109,11 +117,11 @@ else:
     result.raise_for_failure()
 ```
 
-Сверка читает ранее сохранённое состояние. Snapshot-адаптер готовит кэш реестра; lookup-адаптер
-использует сохранённую карточку. Без PDF ЕГРЮЛ возвращается `no_egrul_state`: наличие одной
-карточки само по себе не создаёт базу для сравнения.
+Сверка читает ранее сохранённое состояние из того же storage. Snapshot-адаптер готовит сохранённую
+выгрузку реестра; lookup-адаптер использует сохранённую карточку. Без PDF ЕГРЮЛ возвращается
+`no_egrul_state`: наличие одной карточки само по себе не создаёт базу для сравнения.
 
-## Изменить пути для одного вызова
+## Изменить filesystem root для одного вызова
 
 ```python
 from pathlib import Path
@@ -121,15 +129,13 @@ from pathlib import Path
 result = rbl.reconcile_license(
     "company-a",
     "fstec.tzki",
-    output_dir=Path("/srv/rbl/state"),
-    cache_dir=Path("/srv/rbl/registry-cache"),
-    report_dir=Path("/srv/rbl/reports"),
-    events_dir=Path("/srv/rbl/events"),
+    output_root=Path("/srv/rbl/one-off"),
 )
 ```
 
-Явный аргумент имеет приоритет над YAML. Переопределение не сохраняется в клиенте и не влияет на
-следующий вызов. Полный список параметров находится на страницах [Операции](operations.md) и
+Вызов читает state и пишет событие с отчётами в `/srv/rbl/one-off`. Явный аргумент имеет приоритет
+над YAML и не влияет на следующий вызов. Для S3 вместо `output_root` передайте полный `StorageCfg` в
+`storage`. Полный список параметров находится на страницах [Операции](operations.md) и
 [Python API](api.md).
 
 ## Составные операции
@@ -143,11 +149,17 @@ rbl.reconcile_department("fstec")
 ```
 
 `fetch_company` получает ЕГРЮЛ и все настроенные выписки компании. Для получения только ЕГРЮЛ
-используйте `fetch_egrul` или `fetch_company(..., include_extracts=False)`. Составные сверки
-обходят выбранные компании и типы, а ведомственный snapshot готовят один раз на прогон.
+используйте `fetch_egrul` или `fetch_company(..., include_extracts=False)`. Составные сверки обходят
+выбранные компании и типы, а ведомственный snapshot готовят один раз на прогон.
 
 ## Эталонные конфиги
 
-В репозитории есть одинаковые по смыслу раскладки [single](configuration.md#formats) и
-[split](configuration.md#formats). Они содержат только обезличенные заглушки. Реальные
-`config/local.yaml` и `config/local/` исключены из Git.
+В репозитории есть одинаковые по смыслу примеры:
+
+```bash
+rbl-fetch validate-config --config examples/config/single.yaml
+rbl-fetch validate-config --config examples/config/split
+```
+
+Они содержат обезличенные заглушки. Не передавайте общий `examples/config`: он содержит две
+альтернативные конфигурации сразу. Реальные `config/local.yaml` и `config/local/` исключены из Git.

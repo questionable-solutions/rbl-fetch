@@ -13,9 +13,10 @@ rbl = RblClient.from_config("config/local.yaml")
 
 ### `RblClient.from_config(path)`
 
-Читает и валидирует YAML-файл или каталог и возвращает клиент. `path` принимает `str | Path`.
-Ошибки чтения, схемы и ссылок вызывают `ConfigError`. Один клиент можно переиспользовать; методы не
-меняют его исходную конфигурацию.
+Читает и валидирует явно переданный YAML-файл или каталог и возвращает клиент. `path` принимает
+`str | Path`; автоматического пути по умолчанию нет. Из каталога рекурсивно загружаются все
+`.yaml`/`.yml` независимо от их имён. Ошибки чтения, схемы и ссылок вызывают `ConfigError`. Один
+клиент можно переиспользовать; методы не меняют его исходную конфигурацию.
 
 Прямой `RblClient(LoadedConfig)` предназначен для расширенной интеграции, которая уже загрузила
 конфиг через `load_config`. Обычный код использует `from_config`.
@@ -26,11 +27,10 @@ rbl = RblClient.from_config("config/local.yaml")
 rbl.fetch_egrul(
     company_id,
     *,
-    output_dir=None,
-    events_dir=None,
+    output_root=None,
+    storage=None,
     emit_mode=None,
     dry_run=None,
-    storage=None,
     retention_days=None,
     user_agent=None,
     retries=None,
@@ -48,7 +48,8 @@ rbl.fetch_egrul(
 - `company_id: str` — обязательный идентификатор из `companies[].id`.
 - `retries: Retries | None`, `timeouts: Timeouts | None` — типизированные группы из
   `rbl_fetch.config.models`.
-- `storage: StorageCfg | None` — полное переопределение filesystem/S3.
+- `output_root: Path | None` — корень filesystem на один вызов; для S3 запрещён.
+- `storage: StorageCfg | None` — полное переопределение filesystem/S3, включая bucket/prefix.
 - Остальные параметры соответствуют одноимённым полям `run`, `egrul` и `storage`.
 
 ### `fetch_registry_extract`
@@ -59,11 +60,10 @@ rbl.fetch_registry_extract(
     license_type,
     *,
     rd_id=None,
-    output_dir=None,
-    events_dir=None,
+    output_root=None,
+    storage=None,
     emit_mode=None,
     dry_run=None,
-    storage=None,
     retention_days=None,
     user_agent=None,
     read_timeout_s=None,
@@ -95,10 +95,8 @@ rbl.reconcile_license(
     license_type,
     *,
     rd_id=None,
-    output_dir=None,
-    cache_dir=None,
-    report_dir=None,
-    events_dir=None,
+    output_root=None,
+    storage=None,
     emit_mode=None,
     offline=None,
     refresh=None,
@@ -144,20 +142,19 @@ rbl.reconcile_department(department_id, ...)
 Корневой пакет сохраняет свободные функции для существующих интеграций:
 
 ```python
-fetch_all(config_path, *, output_dir=None, events_dir=None, emit_mode=None,
+fetch_all(config_path, *, output_root=None, storage=None, emit_mode=None,
           dry_run=None, include_extracts=True)
-fetch_company(config_path, company_id, *, output_dir=None, events_dir=None,
+fetch_company(config_path, company_id, *, output_root=None, storage=None,
               emit_mode=None, dry_run=None, include_extracts=True)
 
-reconcile_company(config_path, company_id, *, license_type=None, output_dir=None,
-                  cache_dir=None, report_dir=None, events_dir=None, emit_mode=None,
-                  offline=None, refresh=None, fail_on_mismatch=None)
-reconcile_type(config_path, license_type, *, companies=None, output_dir=None,
-               cache_dir=None, report_dir=None, events_dir=None, emit_mode=None,
-               offline=None, refresh=None, fail_on_mismatch=None)
-reconcile_department(config_path, department_id, *, output_dir=None, cache_dir=None,
-                     report_dir=None, events_dir=None, emit_mode=None, offline=None,
-                     refresh=None, fail_on_mismatch=None)
+reconcile_company(config_path, company_id, *, license_type=None, output_root=None,
+                  storage=None, emit_mode=None, offline=None, refresh=None,
+                  fail_on_mismatch=None)
+reconcile_type(config_path, license_type, *, companies=None, output_root=None,
+               storage=None, emit_mode=None, offline=None, refresh=None,
+               fail_on_mismatch=None)
+reconcile_department(config_path, department_id, *, output_root=None, storage=None,
+                     emit_mode=None, offline=None, refresh=None, fail_on_mismatch=None)
 ```
 
 Каждая функция создаёт `RblClient.from_config(config_path)` и делегирует одноимённому методу. Для
@@ -176,7 +173,7 @@ class OperationResult:
 
 - `status` — `RunStatus` операции.
 - `event` — полное событие; для dry-run содержит план вместо обычного run envelope.
-- `artifacts` — локальные пути записанных событий, отчётов и манифестов.
+- `artifacts` — локальные пути или S3 URI записанных событий, отчётов и манифестов.
 - `summary` — свойство со словарём `run_id`, `operation`, `status`, `totals`, `artifacts`.
 - `raise_for_failure()` — вызывает `RunFailedError` для `FAILED` и `RetryLaterError` для
   `RETRY_LATER`; для остальных статусов завершается без исключения.
@@ -229,7 +226,7 @@ class LicenseTypePlan:
 
 | Имя | Назначение |
 | --- | --- |
-| `load_config(path)` | Прочитать single/split/convention и вернуть `LoadedConfig` |
+| `load_config(path)` | Прочитать один YAML или рекурсивно объединить каталог и вернуть `LoadedConfig` |
 | `Config` | Строгая модель всей конфигурации |
 | `LoadedConfig` | Конфиг, provenance файлов, хэш, корень и layout |
 | `ConfigFile` | Относительный путь и SHA-256 одного YAML |

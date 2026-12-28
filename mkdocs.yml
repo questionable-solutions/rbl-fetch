@@ -26,7 +26,7 @@ nav:
   - Python API: api.md
   - Конфигурация: configuration.md
   - Airflow: airflow.md
-  - Хранение документов: storage.md
+  - Хранение: storage.md
   - События и состояние: events.md
   - Источники данных: sources.md
   - Архитектура: architecture.md

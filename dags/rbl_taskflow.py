@@ -15,7 +15,7 @@ except ImportError:
 
 import rbl_fetch
 
-DEFAULT_CONFIG = os.environ.get("RBL_FETCH_CONFIG", "config/local.yaml")
+DEFAULT_CONFIG = os.environ.get("RBL_FETCH_CONFIG", "")
 
 
 def _summary(result: rbl_fetch.OperationResult) -> dict[str, Any]:
