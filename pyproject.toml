@@ -1,11 +1,12 @@
 [project]
 name = "rbl-fetch"
-version = "0.5.0"
+version = "0.5.1"
 description = "Russian Business Licence Fetch — официальные выписки ЕГРЮЛ с УКЭП и события об изменении лицензий"
 readme = "README.md"
-requires-python = ">=3.12,<3.14"
-license = { text = "Proprietary" }
-authors = [{ name = "Data Office" }]
+requires-python = ">=3.11,<3.14"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Eugene Popov" }]
 dependencies = [
     "httpx>=0.28.1",
     "pydantic>=2.11.7",
@@ -45,7 +46,7 @@ packages = ["src/rbl_fetch"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py312"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF100"]
@@ -54,7 +55,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF100"]
 known-first-party = ["rbl_fetch"]
 
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.11"
 strict = true
 files = ["src", "tests"]
 mypy_path = "src"
