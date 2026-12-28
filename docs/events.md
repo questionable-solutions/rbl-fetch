@@ -15,7 +15,9 @@
 - `companies[]`;
 - `warnings[]`.
 
-Событие печатается в stdout одной JSON-строкой и/или записывается в `_events/<mode>/<year>/<month>/<run_id>.json`. TaskFlow возвращает компактный `summary`, а не полное событие.
+Событие печатается в stdout одной JSON-строкой и/или записывается в общий storage по ключу
+`_events/<mode>/<year>/<month>/<run_id>.json`. TaskFlow возвращает компактный `summary`, а не полное
+событие. Для S3 `OperationResult.artifacts` содержит URI объекта.
 
 ## Событие `fetch`
 
@@ -85,7 +87,10 @@
 
 ## Отчёт и манифест
 
-Сверка создаёт `<report_dir>/<year>/<month>/<run_id>.json` и CSV с UTF-8 BOM и разделителем `;`: `company_id`, `inn`, `license_type`, `rd_id`, `verdict`, номера, статус реестра и примечания. Каталог по умолчанию — `_reconcile`. Эффективный `emit_mode` одновременно управляет файлом события и этой парой отчётов.
+Сверка создаёт `_reconcile/<year>/<month>/<run_id>.json` и CSV с UTF-8 BOM и разделителем `;`:
+`company_id`, `inn`, `license_type`, `rd_id`, `verdict`, номера, статус реестра и примечания. Оба
+файла сохраняются в общий storage. Эффективный `emit_mode` одновременно управляет файлом события и
+этой парой отчётов.
 
 Fetch создаёт `_manifests/<run_id>.json` с картой компаний, выписки ЕГРЮЛ и артефактов реестров.
 

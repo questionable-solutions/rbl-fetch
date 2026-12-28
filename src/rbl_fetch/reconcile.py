@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import csv
 import io
-import json
 import secrets
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from pathlib import Path
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
@@ -16,7 +14,14 @@ import structlog
 
 from rbl_fetch import __version__
 from rbl_fetch.config.loader import LoadedConfig
-from rbl_fetch.config.models import Company, QualifiedType, ReconcileCfg, RunCfg, resolve_types
+from rbl_fetch.config.models import (
+    Company,
+    QualifiedType,
+    ReconcileCfg,
+    RunCfg,
+    StorageCfg,
+    resolve_types,
+)
 from rbl_fetch.events import EmitMode, emit, envelope
 from rbl_fetch.matching import match_types, numbers_relation
 from rbl_fetch.registries import AdapterNotImplemented, build_adapter
@@ -35,9 +40,9 @@ from rbl_fetch.state import (
     StoredLicence,
     StoredRegistryExtract,
     load_state,
-    state_path,
     timestamp,
 )
+from rbl_fetch.storage import Storage
 
 log = structlog.get_logger()
 
@@ -63,10 +68,7 @@ class ReconcileResult:
 
 @dataclass(frozen=True)
 class ReconcileSettings:
-    output_dir: Path
-    cache_dir: Path
-    report_dir: Path
-    events_dir: Path
+    storage: StorageCfg
     emit_mode: EmitMode
     offline: bool
     refresh: bool
@@ -175,9 +177,9 @@ def _prepare_registries(
     departments: list[str],
     inn_scope: frozenset[str],
     settings: ReconcileSettings,
+    storage: Storage,
 ) -> tuple[dict[str, PreparedRegistry], list[dict[str, Any]]]:
     cfg = config.config
-    cache_dir = settings.cache_dir
     prepared: dict[str, PreparedRegistry] = {}
     entries: list[dict[str, Any]] = []
     for department_id in departments:
@@ -187,7 +189,7 @@ def _prepare_registries(
             continue
         ctx = RegistryContext(
             inn_scope=inn_scope,
-            cache_dir=cache_dir,
+            store=storage.document_store,
             offline=settings.offline,
             refresh=settings.refresh,
             max_bytes=registry.max_bytes or settings.reconcile.snapshot_max_bytes,
@@ -393,17 +395,15 @@ def _company_result(
 
 
 def _write_report(
-    report_dir: Path,
+    storage: Storage,
     run_id: str,
     event: dict[str, Any],
     companies: list[dict[str, Any]],
     started_at: str,
-) -> list[Path]:
+) -> list[str]:
     stamp = started_at[:7].replace("-", "/")
-    base = report_dir / stamp
-    base.mkdir(parents=True, exist_ok=True)
-    json_path = base / f"{run_id}.json"
-    json_path.write_text(json.dumps(event, ensure_ascii=False, indent=2), encoding="utf-8")
+    base = f"_reconcile/{stamp}"
+    json_path = storage.write_json(f"{base}/{run_id}.json", event)
     buffer = io.StringIO()
     writer = csv.writer(buffer, delimiter=";", lineterminator="\n")
     writer.writerow(
@@ -436,8 +436,8 @@ def _write_report(
                     row.get("notes") or "",
                 ]
             )
-    csv_path = base / f"{run_id}.csv"
-    csv_path.write_bytes("\ufeff".encode() + buffer.getvalue().encode("utf-8"))
+    csv_path = storage.document_store.locate(f"{base}/{run_id}.csv")
+    storage.document_store.write(csv_path, "\ufeff".encode() + buffer.getvalue().encode("utf-8"))
     return [json_path, csv_path]
 
 
@@ -461,7 +461,10 @@ def run_reconcile(
             if licence.department in config.license_types
         }
     )
-    prepared, registry_entries = _prepare_registries(loaded, departments, inn_scope, settings)
+    storage = Storage(settings.storage)
+    prepared, registry_entries = _prepare_registries(
+        loaded, departments, inn_scope, settings, storage
+    )
 
     payload_companies: list[dict[str, Any]] = []
     by_verdict = {verdict: 0 for verdict in VERDICTS}
@@ -489,7 +492,7 @@ def run_reconcile(
             )
     for company in companies:
         licences = resolve_types(config, company)
-        state = load_state(state_path(settings.output_dir / "_state", company.id))
+        state = load_state(storage, company.id)
         company_payload, rows = _company_result(company, licences, prepared, state, rd_id=rd_id)
         if state is None or state.last_extract is None:
             warnings.append(
@@ -521,17 +524,17 @@ def run_reconcile(
             "warnings": warnings,
         }
     )
-    report_paths: list[Path] = []
+    report_paths: list[str] = []
     if settings.emit_mode in ("file", "both"):
-        report_paths = _write_report(settings.report_dir, run_id, event, payload_companies, started)
+        report_paths = _write_report(storage, run_id, event, payload_companies, started)
     written = emit(
         event,
         mode="reconcile",
-        events_dir=settings.events_dir,
+        storage=storage,
         emit_mode=settings.emit_mode,
         stdout=True,
     )
-    artifacts = [str(path) for path in ([written] if written else []) + report_paths]
+    artifacts = ([written] if written else []) + report_paths
 
     had_errors = any(registry["status"] in ("unavailable",) for registry in registry_entries)
     if had_errors:

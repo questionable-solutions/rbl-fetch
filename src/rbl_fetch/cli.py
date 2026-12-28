@@ -38,8 +38,8 @@ def _exit_code(result: OperationResult) -> int:
 
 
 CONFIG_HELP = (
-    "path to the YAML configuration: a single file with all sections, "
-    "or a directory (rbl.yaml + one file per section)"
+    "explicit path to one YAML file or a directory; every .yaml/.yml file "
+    "in a directory tree is loaded and merged"
 )
 EMIT_HELP = "where to emit the run event (default: both)"
 LOG_LEVEL_HELP = "stderr log level (default: info)"
@@ -85,14 +85,16 @@ def build_parser() -> argparse.ArgumentParser:
             "Fetch official EGRUL extracts (UKEP-signed PDF), reconcile them with "
             "departmental licence registries and emit change events."
         ),
+        allow_abbrev=False,
     )
     parser.add_argument("--version", action="version", version=f"rbl-fetch {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    fetch = sub.add_parser("fetch", help="fetch extracts for the configured companies")
+    fetch = sub.add_parser(
+        "fetch", help="fetch extracts for the configured companies", allow_abbrev=False
+    )
     fetch.add_argument("--config", required=True, help=CONFIG_HELP)
-    fetch.add_argument("--output", help="override run.output_dir from the config")
-    fetch.add_argument("--events", help="override events.path from the config")
+    fetch.add_argument("--output-root", help="override storage.output_root for filesystem storage")
     _add_common_filters(fetch)
     fetch.add_argument(
         "--dry-run", action="store_true", default=None, help="resolve and report, write nothing"
@@ -111,12 +113,12 @@ def build_parser() -> argparse.ArgumentParser:
     reconcile = sub.add_parser(
         "reconcile",
         help="cross-check expected licences against departmental registries",
+        allow_abbrev=False,
     )
     reconcile.add_argument("--config", required=True, help=CONFIG_HELP)
-    reconcile.add_argument("--output", help="override run.output_dir and the state root")
-    reconcile.add_argument("--cache", help="override reconcile.cache_dir")
-    reconcile.add_argument("--report", help="override reconcile.report_dir")
-    reconcile.add_argument("--events", help="override events.path")
+    reconcile.add_argument(
+        "--output-root", help="override storage.output_root for filesystem storage"
+    )
     _add_common_filters(reconcile)
     reconcile.add_argument(
         "--refresh",
@@ -127,7 +129,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--offline",
         action="store_true",
         default=None,
-        help="use cached snapshots only, never touch the network",
+        help="use stored snapshots only, never touch the network",
     )
     reconcile.add_argument(
         "--fail-on-mismatch",
@@ -137,7 +139,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="exit with code 5 when mismatches are found (hard DAG gate)",
     )
 
-    validate = sub.add_parser("validate-config", help="validate the YAML configuration and exit")
+    validate = sub.add_parser(
+        "validate-config", help="validate the YAML configuration and exit", allow_abbrev=False
+    )
     validate.add_argument("--config", required=True, help=CONFIG_HELP)
     validate.add_argument(
         "--format",
@@ -202,15 +206,13 @@ def main(argv: list[str] | None = None) -> int:
             return _validate(args)
         if args.command == "fetch":
             client = RblClient.from_config(args.config)
-            output_dir = Path(args.output) if args.output else None
-            events_dir = Path(args.events) if args.events else None
+            output_root = Path(args.output_root) if args.output_root else None
             if args.extract_only:
                 fetch_result = client.fetch_registry_extract(
                     args.company[0],
                     args.license_type[0],
                     rd_id=args.rd_id,
-                    output_dir=output_dir,
-                    events_dir=events_dir,
+                    output_root=output_root,
                     emit_mode=args.emit,
                     dry_run=args.dry_run,
                 )
@@ -226,8 +228,7 @@ def main(argv: list[str] | None = None) -> int:
                 fetch_result = client._fetch(
                     scoped,
                     operation=operation,
-                    output_dir=output_dir,
-                    events_dir=events_dir,
+                    output_root=output_root,
                     emit_mode=args.emit,
                     dry_run=args.dry_run,
                     include_extracts=not args.no_extracts,
@@ -235,10 +236,7 @@ def main(argv: list[str] | None = None) -> int:
             return _exit_code(fetch_result)
         if args.command == "reconcile":
             client = RblClient.from_config(args.config)
-            output_dir = Path(args.output) if args.output else None
-            cache_dir = Path(args.cache) if args.cache else None
-            report_dir = Path(args.report) if args.report else None
-            events_dir = Path(args.events) if args.events else None
+            output_root = Path(args.output_root) if args.output_root else None
             if (
                 len(args.company or []) == 1
                 and len(args.license_type or []) == 1
@@ -247,10 +245,7 @@ def main(argv: list[str] | None = None) -> int:
                 reconcile_result = client.reconcile_license(
                     args.company[0],
                     args.license_type[0],
-                    output_dir=output_dir,
-                    cache_dir=cache_dir,
-                    report_dir=report_dir,
-                    events_dir=events_dir,
+                    output_root=output_root,
                     emit_mode=args.emit,
                     offline=args.offline,
                     refresh=args.refresh,
@@ -265,10 +260,7 @@ def main(argv: list[str] | None = None) -> int:
                 reconcile_result = client._reconcile(
                     scoped,
                     operation="reconcile_scope",
-                    output_dir=output_dir,
-                    cache_dir=cache_dir,
-                    report_dir=report_dir,
-                    events_dir=events_dir,
+                    output_root=output_root,
                     emit_mode=args.emit,
                     offline=args.offline,
                     refresh=args.refresh,

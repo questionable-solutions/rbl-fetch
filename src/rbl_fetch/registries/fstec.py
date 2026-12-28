@@ -1,7 +1,7 @@
 """ФСТЭК open-data snapshot adapter (two CSV sets: reg1 ТЗКИ, reg2 СЗКИ).
 
 Source: https://reestr.fstec.ru/ (App. D). The file is fetched with a browser UA,
-stored in the snapshot cache and filtered by the INNs of the current run.
+stored in the configured artifact backend and filtered by the INNs of the current run.
 """
 
 from __future__ import annotations
@@ -10,10 +10,8 @@ import csv
 import hashlib
 import io
 import json
-import os
 import urllib.request
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Literal
 
 from rbl_fetch.registries.base import (
@@ -62,26 +60,26 @@ class FstecSnapshotAdapter:
         self._index: dict[str, list[RegistryRecord]] = {}
         self._source: RegistrySource | None = None
 
-    def _cache_root(self, ctx: RegistryContext) -> Path:
-        return ctx.cache_dir / "fstec" / self.dataset_id
+    def _cache_root(self) -> str:
+        return f"_registries/fstec/{self.dataset_id}"
 
-    def _load_latest(self, root: Path) -> dict[str, object] | None:
-        pointer = root / "latest.json"
-        if not pointer.is_file():
+    def _load_latest(self, ctx: RegistryContext, root: str) -> dict[str, object] | None:
+        pointer = ctx.store.locate(f"{root}/latest.json")
+        if not ctx.store.exists(pointer):
             return None
         try:
-            payload = json.loads(pointer.read_text(encoding="utf-8"))
+            payload = json.loads(ctx.store.read(pointer))
         except (OSError, ValueError):
             return None
         return payload if isinstance(payload, dict) else None
 
-    def _write_latest(self, root: Path, payload: dict[str, object]) -> None:
-        root.mkdir(parents=True, exist_ok=True)
-        part = root / "latest.json.part"
-        part.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(part, root / "latest.json")
+    def _write_latest(self, ctx: RegistryContext, root: str, payload: dict[str, object]) -> None:
+        ctx.store.write(
+            ctx.store.locate(f"{root}/latest.json"),
+            json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"),
+        )
 
-    def _download(self, ctx: RegistryContext, root: Path) -> dict[str, object]:
+    def _download(self, ctx: RegistryContext, root: str) -> dict[str, object]:
         request = urllib.request.Request(
             self.url,
             headers={"User-Agent": ctx.user_agent, "Referer": "https://reestr.fstec.ru/"},
@@ -101,12 +99,8 @@ class FstecSnapshotAdapter:
         payload = buffer.getvalue()
         published = datetime.now(UTC).isoformat(timespec="seconds")
         stamp = datetime.now().strftime("%Y-%m-%d")
-        folder = root / stamp
-        folder.mkdir(parents=True, exist_ok=True)
-        target = folder / f"{self.dataset_id}.csv"
-        part = target.with_name(target.name + ".part")
-        part.write_bytes(payload)
-        os.replace(part, target)
+        target = f"{root}/{stamp}/{self.dataset_id}.csv"
+        ctx.store.write(ctx.store.locate(target), payload)
         latest: dict[str, object] = {
             "dataset_id": self.dataset_id,
             "url": self.url,
@@ -114,14 +108,14 @@ class FstecSnapshotAdapter:
             "bytes": len(payload),
             "fetched_at": _now(),
             "published_at": published,
-            "path": target.relative_to(ctx.cache_dir).as_posix(),
+            "path": target,
         }
-        self._write_latest(root, latest)
+        self._write_latest(ctx, root, latest)
         return latest
 
     def prepare(self, ctx: RegistryContext) -> PreparedSource:
-        root = self._cache_root(ctx)
-        latest = self._load_latest(root)
+        root = self._cache_root()
+        latest = self._load_latest(ctx, root)
         fresh = False
         if latest is not None:
             try:
@@ -138,10 +132,10 @@ class FstecSnapshotAdapter:
                 latest = self._download(ctx, root)
         if latest is None:
             raise RegistryUnavailable("no ФСТЭК snapshot available")
-        path = ctx.cache_dir / str(latest["path"])
-        if not path.is_file():
-            raise RegistryUnavailable(f"cached snapshot is missing: {path}")
-        raw = path.read_bytes()
+        location = ctx.store.locate(str(latest["path"]))
+        if not ctx.store.exists(location):
+            raise RegistryUnavailable(f"cached snapshot is missing: {location}")
+        raw = ctx.store.read(location)
         rows = list(
             csv.DictReader(
                 raw.decode("utf-8-sig").splitlines(),
@@ -193,7 +187,7 @@ class FstecSnapshotAdapter:
             source=source,
             stale=age_h > ctx.max_age_h,
             records_indexed=sum(len(items) for items in index.values()),
-            path=path.as_posix(),
+            path=location,
         )
 
     def lookup(self, inn: str) -> list[RegistryRecord]:

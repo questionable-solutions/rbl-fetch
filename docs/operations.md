@@ -83,10 +83,9 @@ rbl = RblClient.from_config("config/local.yaml")
 
 | Аргумент | Что переопределяет |
 | --- | --- |
-| `output_dir` | `run.output_dir`: state, манифесты и база путей документов |
-| `events_dir` | `events.path` |
+| `output_root` | `storage.output_root`: общий filesystem root документов, state, событий и остальных артефактов |
 | `emit_mode` | `stdout`, `file` или `both` |
-| `dry_run` | План без сети и записи |
+| `dry_run` | План без сети, backend и записи |
 | `storage` | Готовый `StorageCfg`, включая filesystem/S3 |
 | `retention_days` | Срок хранения архива |
 | `user_agent` | User-Agent внешних запросов |
@@ -104,20 +103,19 @@ rbl = RblClient.from_config("config/local.yaml")
 
 | Аргумент | Назначение |
 | --- | --- |
-| `output_dir` | Корень `_state`, из которого читается baseline |
-| `cache_dir` | Каталог snapshot cache |
-| `report_dir` | JSON/CSV-отчёты |
-| `events_dir` | События сверки |
+| `output_root` | Filesystem root, из которого читается baseline и в который пишутся все артефакты |
+| `storage` | Полный `StorageCfg`; способ переопределить S3 bucket/prefix |
 | `emit_mode` | Управляет одновременно событием и записью отчёта |
-| `offline` | Запрещает сеть и разрешает только кэш/сохранённые карточки |
+| `offline` | Запрещает сеть и разрешает только snapshot из storage/сохранённые карточки |
 | `refresh` | Игнорирует TTL и заново получает snapshot |
 | `fail_on_mismatch` | Превращает расхождения в `FAILED` |
 | `lag_grace_days` | Окно ожидания передачи сведений в ЕГРЮЛ |
 | `download_timeout_s` | Таймаут скачивания snapshot |
 | `snapshot_max_bytes` | Лимит размера snapshot |
 
-Если `cache_dir`/`report_dir` не заданы ни аргументом, ни YAML, они вычисляются от эффективного
-`output_dir`. Явно настроенные в YAML пути не переезжают автоматически вслед за `output_dir`.
+Отдельных переопределений для state, snapshot, событий и отчётов нет: все они используют один
+эффективный storage. `output_root` допустим только для filesystem; при S3 его передача вызывает
+`ConfigError`.
 
 ## Результат
 
@@ -133,8 +131,8 @@ print(result.artifacts)
 ```
 
 `summary` содержит `run_id`, `operation`, строковый `status`, `totals` и `artifacts`. Полное событие
-находится в `event`; `artifacts` перечисляет локальные события, отчёты и манифесты. Ссылки на
-документы находятся внутри `event.companies[]`.
+находится в `event`; `artifacts` перечисляет локальные пути либо S3 URI событий, отчётов и
+манифестов. Ссылки на документы находятся внутри `event.companies[]`.
 
 | `RunStatus` | Смысл |
 | --- | --- |
@@ -150,7 +148,8 @@ print(result.artifacts)
 
 ## Границы записи и повторы
 
-- State и локальные указатели записываются через `.part` и атомарное переименование.
+- В filesystem state и указатели записываются через `.part` и атомарное переименование; в S3 все
+  постоянные JSON и документы записываются через `put_object`.
 - `keep: current` архивирует прежнюю версию перед переключением указателя.
 - Побайтно совпадающий документ повторно не записывается.
 - Обновление `(license_type, rd_id)` сохраняет baseline ЕГРЮЛ и другие ссылки.
@@ -166,8 +165,7 @@ rbl-fetch fetch --config config/local.yaml --extract-only \
   --company company-a --license-type rostrans.prr_port --rd-id 1100000000
 rbl-fetch reconcile --config config/local.yaml --department fstec
 rbl-fetch reconcile --config config/local.yaml --company company-a \
-  --license-type fstec.tzki --output /srv/rbl/state \
-  --cache /srv/rbl/cache --report /srv/rbl/reports --events /srv/rbl/events
+  --license-type fstec.tzki --output-root /srv/rbl/state
 ```
 
 `--extract-only` требует ровно один `--company` и один `--license-type` и несовместим с

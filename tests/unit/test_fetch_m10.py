@@ -37,13 +37,11 @@ class FakeEgrulClient:
 def _config(tmp_path: Path) -> Path:
     path = tmp_path / "rbl.yaml"
     path.write_text(
-        f"""version: 2
+        f"""version: 3
 run:
-  output_dir: {tmp_path}
   user_agent: "rbl-fetch tests (+test@example.com)"
-events:
-  path: {tmp_path}/_events
-  schema_version: 3
+storage:
+  output_root: {tmp_path}
 companies:
   - id: company-a
     name: 'ПАО «Тест»'
@@ -218,15 +216,13 @@ def test_single_registry_extract_has_independent_paths_and_no_egrul(
         content=card.replace("0000000000", "2540000000").encode()
     )
     config = _config(tmp_path)
-    output_dir = tmp_path / "one-off"
-    events_dir = tmp_path / "operation-events"
+    output_root = tmp_path / "one-off"
     client = RblClient.from_config(config)
 
     result = client.fetch_registry_extract(
         "company-a",
         "rostrans.prr_port",
-        output_dir=output_dir,
-        events_dir=events_dir,
+        output_root=output_root,
         emit_mode="file",
         layout="documents/{company_id}/{department}/{license_type}/{year}",
     )
@@ -234,26 +230,22 @@ def test_single_registry_extract_has_independent_paths_and_no_egrul(
     assert result.status is RunStatus.SUCCESS
     assert result.summary["operation"] == "fetch_registry_extract"
     assert route.call_count == 1
-    cards = list(output_dir.glob("documents/company-a/rostrans/prr_port/*/*.card.json"))
+    cards = list(output_root.glob("documents/company-a/rostrans/prr_port/*/*.card.json"))
     assert len(cards) == 1
     assert not (tmp_path / "_state").exists()
     assert not (tmp_path / "_events").exists()
-    assert len(list(events_dir.rglob("*.json"))) == 1
-    state_path = output_dir / "_state" / "company-a.json"
+    assert len(list((output_root / "_events").rglob("*.json"))) == 1
+    state_path = output_root / "_state" / "company-a.json"
     state = json.loads(state_path.read_text(encoding="utf-8"))
     assert state["last_extract"] is None
     assert state["last_run_id"] is None
     assert state["registry_extracts"][0]["rd_id"] == "1100000000"
 
-    report_dir = tmp_path / "single-report"
     before = state_path.read_bytes()
     reconciled = client.reconcile_license(
         "company-a",
         "rostrans.prr_port",
-        output_dir=output_dir,
-        cache_dir=tmp_path / "unused-cache",
-        report_dir=report_dir,
-        events_dir=tmp_path / "reconcile-events",
+        output_root=output_root,
         emit_mode="file",
         offline=True,
     )
@@ -263,8 +255,8 @@ def test_single_registry_extract_has_independent_paths_and_no_egrul(
     assert reconciled.event["companies"][0]["status"] == "no_baseline"
     assert row["verdict"] == "no_egrul_state"
     assert row["rd_id"] == "1100000000"
-    assert len(list(report_dir.rglob("*.json"))) == 1
-    assert len(list(report_dir.rglob("*.csv"))) == 1
+    assert len(list((output_root / "_reconcile").rglob("*.json"))) == 1
+    assert len(list((output_root / "_reconcile").rglob("*.csv"))) == 1
     assert state_path.read_bytes() == before
     assert route.call_count == 1
 
@@ -298,7 +290,6 @@ def test_atomic_operations_preserve_egrul_and_registry_state(
     reconciled = client.reconcile_license(
         "company-a",
         "rostrans.prr_port",
-        report_dir=tmp_path / "reports",
         emit_mode="file",
         offline=True,
     )
@@ -378,10 +369,8 @@ def test_cli_fetch_extract_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
             "company-a",
             "--license-type",
             "rostrans.prr_port",
-            "--output",
+            "--output-root",
             str(tmp_path / "cli-output"),
-            "--events",
-            str(tmp_path / "cli-events"),
             "--emit",
             "file",
         ]
@@ -406,8 +395,7 @@ def test_single_extract_dry_run_does_not_create_storage(
     result = client.fetch_registry_extract(
         "company-a",
         "rostrans.prr_port",
-        output_dir=tmp_path / "dry-output",
-        events_dir=tmp_path / "dry-events",
+        output_root=tmp_path / "dry-output",
         dry_run=True,
     )
 
@@ -415,7 +403,6 @@ def test_single_extract_dry_run_does_not_create_storage(
     assert result.event["operation"] == "fetch_registry_extract"
     assert result.event["plan"][0]["rd_id"] == "1100000000"
     assert not (tmp_path / "dry-output").exists()
-    assert not (tmp_path / "dry-events").exists()
 
     with pytest.raises(ConfigError, match="department.type"):
         client.fetch_registry_extract("company-a", "prr_port", dry_run=True)
@@ -432,7 +419,7 @@ def test_single_pdf_accepts_source_and_rd_id_overrides(
     incoming = tmp_path / "incoming"
     incoming.mkdir()
     (incoming / "2540000000_rostrans_prr_port.pdf").write_bytes(b"%PDF-1.7 registry")
-    output_dir = tmp_path / "pdf-output"
+    output_root = tmp_path / "pdf-output"
     client = RblClient.from_config(_config(tmp_path))
 
     result = client.fetch_registry_extract(
@@ -441,12 +428,12 @@ def test_single_pdf_accepts_source_and_rd_id_overrides(
         rd_id="external-ref",
         form="pdf",
         extract_path=incoming,
-        output_dir=output_dir,
+        output_root=output_root,
         emit_mode="file",
     )
 
     entry = result.event["companies"][0]["registry_extracts"][0]
     assert entry["document_form"] == "pdf"
     assert entry["rd_id"] == "external-ref"
-    state = json.loads((output_dir / "_state" / "company-a.json").read_text(encoding="utf-8"))
+    state = json.loads((output_root / "_state" / "company-a.json").read_text(encoding="utf-8"))
     assert state["registry_extracts"][0]["rd_id"] == "external-ref"

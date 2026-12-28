@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import json
-import os
-from pathlib import Path
 from typing import Any, Literal
 
 from rbl_fetch.config.loader import LoadedConfig
+from rbl_fetch.storage import Storage
 
 EmitMode = Literal["stdout", "file", "both"]
 
@@ -37,23 +36,15 @@ def emit(
     event: dict[str, Any],
     *,
     mode: Literal["fetch", "reconcile"],
-    events_dir: Path,
+    storage: Storage,
     emit_mode: EmitMode,
     stdout: bool,
-) -> Path | None:
-    """Write the event as ``<events>/<mode>/<year>/<month>/<run_id>.json``; echo to stdout."""
-    written: Path | None = None
+) -> str | None:
+    written: str | None = None
     if emit_mode in ("file", "both"):
         stamp = str(event["started_at"])[:7].replace("-", "/")
-        target = events_dir / mode / stamp / f"{event['run_id']}.json"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        part = target.with_name(target.name + ".part")
-        with part.open("w", encoding="utf-8") as handle:
-            json.dump(event, handle, ensure_ascii=False, indent=2)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(part, target)
-        written = target
+        path = f"_events/{mode}/{stamp}/{event['run_id']}.json"
+        written = storage.write_json(path, event)
     if stdout and emit_mode in ("stdout", "both"):
         print(json.dumps(event, ensure_ascii=False, separators=(",", ":")))
     return written
