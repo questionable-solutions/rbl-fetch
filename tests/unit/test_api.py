@@ -152,7 +152,14 @@ def test_operation_overrides_are_resolved_per_call(monkeypatch: pytest.MonkeyPat
     assert second.storage.egrul_layout == "{company_name}"
     assert second.dry_run is False
 
-    storage = StorageCfg(kind="s3", s3=S3Cfg(bucket="one-off-documents"))
+    storage = StorageCfg(
+        kind="s3",
+        s3=S3Cfg(
+            bucket="one-off-documents",
+            access_key_id="test-access-key",
+            secret_access_key="test-secret-key",
+        ),
+    )
     client.fetch_egrul("company-a", storage=storage)
     assert captured["settings"].storage == storage
     with pytest.raises(ConfigError, match="only valid for filesystem"):

@@ -89,7 +89,18 @@ class S3Store:
                 import boto3
             except ImportError as exc:
                 raise RuntimeError("S3 support requires the 'rbl-fetch[s3]' extra") from exc
-            client = boto3.client("s3", endpoint_url=cfg.endpoint_url, region_name=cfg.region_name)
+            credentials: dict[str, str] = {}
+            if cfg.access_key_id is not None and cfg.secret_access_key is not None:
+                credentials = {
+                    "aws_access_key_id": cfg.access_key_id,
+                    "aws_secret_access_key": cfg.secret_access_key,
+                }
+            client = boto3.client(
+                "s3",
+                endpoint_url=cfg.endpoint_url,
+                region_name=cfg.region_name,
+                **credentials,
+            )
         self.client = client
 
     def locate(self, relative_path: str) -> str:
