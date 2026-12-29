@@ -38,23 +38,6 @@ license_types:
         activity_any: ["оказание услуг связи", "услуг связи"]
         required: false
 
-  mchs:
-    title: "МЧС России"
-    authority_any: ["МЧС России", "гражданской обороны, чрезвычайным ситуациям"]
-    url: "https://digital.mchs.gov.ru/fgpn/license"
-    registry:
-      adapter: mchs_lookup
-      dataset_id: "mchs-lic"
-      url: "https://digital.mchs.gov.ru/fgpn/license"
-      extract:
-        enabled: true
-        form: card
-    types:
-      fire:
-        title: "Монтаж, ТО и ремонт средств обеспечения пожарной безопасности"
-        activity_all: ["монтажу", "техническому обслуживанию", "пожарной безопасности"]
-        required: false
-
   rostrans:
     title: "Ространснадзор"
     authority_any: ["Ространснадзор", "транспортному надзору"]
