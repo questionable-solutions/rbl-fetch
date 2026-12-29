@@ -55,7 +55,12 @@ def fetch_registry_extracts(
         refs = [
             ref.rd_id for ref in company.registry_refs if ref.license_type == licence.license_type
         ]
-        if not refs and rd_id is None and extract_cfg.form == "card":
+        if (
+            registry.adapter == "rostrans_lookup"
+            and not refs
+            and rd_id is None
+            and extract_cfg.form == "card"
+        ):
             _error(result, licence, "rd_id_missing", "registry reference with rd_id is missing")
             continue
         old_items = [
@@ -331,7 +336,14 @@ def _error_reason(exc: Exception) -> str:
     if isinstance(exc, RegistrySchemaMismatch):
         return "registry_schema_mismatch"
     message = str(exc)
-    for code in ("rd_id_missing", "extract_mismatch", "file_missing", "config_extract_unsupported"):
+    for code in (
+        "rd_id_missing",
+        "extract_mismatch",
+        "extract_ambiguous",
+        "extract_not_found",
+        "file_missing",
+        "config_extract_unsupported",
+    ):
         if message.startswith(code):
             return code
     return "extract_unavailable"
