@@ -5,8 +5,10 @@ import io
 import json
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
+from unittest.mock import Mock, patch
 
 import boto3
+import pytest
 from botocore.response import StreamingBody
 from botocore.stub import ANY, Stubber
 
@@ -40,6 +42,33 @@ def _ref(location: str, payload: bytes) -> ExtractRef:
         number="N1",
         date="2026-12-23",
     )
+
+
+def test_s3_uses_explicit_credentials() -> None:
+    with patch("boto3.client", return_value=Mock()) as create_client:
+        store = S3Store(
+            S3Cfg(
+                bucket="licenses",
+                endpoint_url="https://storage.example.local",
+                region_name="ru-central1",
+                access_key_id="test-access-key",
+                secret_access_key="test-secret-key",
+            )
+        )
+
+    assert store.client is create_client.return_value
+    create_client.assert_called_once_with(
+        "s3",
+        endpoint_url="https://storage.example.local",
+        region_name="ru-central1",
+        aws_access_key_id="test-access-key",
+        aws_secret_access_key="test-secret-key",
+    )
+
+
+def test_s3_credentials_must_be_set_together() -> None:
+    with pytest.raises(ValueError, match="must be set together"):
+        S3Cfg(bucket="licenses", access_key_id="test-access-key")
 
 
 def test_s3_document_operations() -> None:

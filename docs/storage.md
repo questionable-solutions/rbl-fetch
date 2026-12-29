@@ -47,8 +47,30 @@ storage:
 запрещён: корнем служат bucket и prefix. Для смены bucket/prefix на один вызов передайте полный
 `StorageCfg` в аргументе `storage`.
 
-Установите зависимость `pip install '.[s3]'`. Используется стандартная цепочка учётных данных AWS:
-переменные окружения, shared config или IAM role. Секреты не записываются в YAML.
+Установите зависимость `pip install '.[s3]'`. По умолчанию используется стандартная цепочка учётных
+данных AWS: переменные окружения, shared config или IAM role.
+
+Ключи можно передать явно из кода через `S3Cfg`, например после их получения из внешнего хранилища
+секретов:
+
+```python
+from rbl_fetch.config.models import S3Cfg, StorageCfg
+
+storage = StorageCfg(
+    kind="s3",
+    s3=S3Cfg(
+        bucket="licenses",
+        prefix="rbl",
+        endpoint_url="https://storage.example.local",
+        region_name="ru-central1",
+        access_key_id=access_key_id,
+        secret_access_key=secret_access_key,
+    ),
+)
+result = rbl.fetch_all(storage=storage)
+```
+
+`access_key_id` и `secret_access_key` задаются только вместе. Сами ключи не нужно записывать в YAML.
 
 `OperationResult.artifacts` и ссылки в событиях содержат `s3://bucket/key`. Локальные пути подов не
 попадают в persistent-метаданные.

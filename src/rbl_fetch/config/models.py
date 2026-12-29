@@ -82,6 +82,14 @@ class S3Cfg(Section):
     prefix: str = ""
     endpoint_url: str | None = None
     region_name: str | None = None
+    access_key_id: str | None = Field(default=None, min_length=1)
+    secret_access_key: str | None = Field(default=None, min_length=1, repr=False)
+
+    @model_validator(mode="after")
+    def _check_credentials(self) -> S3Cfg:
+        if (self.access_key_id is None) != (self.secret_access_key is None):
+            raise ValueError("access_key_id and secret_access_key must be set together")
+        return self
 
 
 class StorageCfg(Section):
