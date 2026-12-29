@@ -342,8 +342,8 @@ registry:
 | `form` | `auto` | `card`, `pdf` или `auto`: карточка с PDF fallback |
 | `path` | `null` | Локальный каталог входных PDF; обязателен для `form: pdf` |
 
-`card` поддерживается только lookup-адаптером с соответствующей операцией, сейчас это
-`rostrans_lookup`. Явный `fetch_registry_extract` работает и при `enabled: false`; `form` и
+`card` поддерживается lookup-адаптерами `rostrans_lookup` и `mchs_lookup`. Для МЧС `registry_refs`
+не обязателен при однозначном результате поиска по ИНН. Явный `fetch_registry_extract` работает и при `enabled: false`; `form` и
 `extract_path` можно переопределить аргументами вызова.
 
 PDF ищется как `<path>/<inn>_<department>_<license_type>*.pdf`. При нескольких совпадениях выбирается

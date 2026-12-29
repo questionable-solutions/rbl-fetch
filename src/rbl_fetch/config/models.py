@@ -179,7 +179,7 @@ class RegistryCfg(Section):
         if (
             self.extract.enabled
             and self.extract.form == "card"
-            and self.adapter != "rostrans_lookup"
+            and self.adapter not in ("rostrans_lookup", "mchs_lookup")
         ):
             raise ValueError("config_extract_unsupported: this adapter cannot return cards")
         return self
