@@ -262,7 +262,7 @@ def _page_layout_lines(page: PageObject, page_no: int) -> list[_Line]:
             return
         x, y = mult(tm, cm)[4:6]
         value = text.strip()
-        if not FOOTER.match(value):
+        if not FOOTER.match(value) and not (x == 0 and y == 0 and ORDINAL.match(value)):
             lines.append(_Line(page_no, y, y + font_size, x, value))
 
     page.extract_text(visitor_text=visitor_text)
@@ -306,12 +306,24 @@ def _fields(section: list[_Line]) -> tuple[list[_Field], list[float]]:
     ordinals: list[float] = []
     split = _column_split(section)
     left = [line for line in section if line.x0 < split]
+    field_ordinals = {
+        line.key
+        for line in left
+        if ORDINAL.match(line.text)
+        and any(
+            other is not line and abs(other.key - line.key) < 0.5 and other.x0 > line.x0
+            for other in left
+        )
+    }
     for line in left:
         numbered = NUMBERED_LABEL.match(line.text)
         if numbered:
             fields.append(_Field(numbered.group(2).strip(), line.key, line.page, []))
         elif ORDINAL.match(line.text):
-            ordinals.append(line.key)
+            if line.key not in field_ordinals:
+                ordinals.append(line.key)
+        elif any(abs(key - line.key) < 0.5 for key in field_ordinals):
+            fields.append(_Field(line.text, line.key, line.page, []))
         elif fields:
             fields[-1].name = f"{fields[-1].name} {line.text}"
     right = sorted(
