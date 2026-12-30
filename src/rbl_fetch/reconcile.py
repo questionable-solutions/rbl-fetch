@@ -185,7 +185,9 @@ def _prepare_registries(
     for department_id in departments:
         department = cfg.license_types[department_id]
         registry = department.registry
-        if registry.adapter in ("none", "rostrans_lookup"):
+        if registry.adapter in ("none", "rostrans_lookup") or (
+            settings.offline and registry.adapter == "mchs_lookup"
+        ):
             continue
         ctx = RegistryContext(
             inn_scope=inn_scope,
